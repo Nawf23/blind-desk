@@ -176,7 +176,13 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
       setBusy(`Confirm in your wallet: ${ACTION_NAMES[functionName] ?? functionName}`);
       const hash = await wallet.writeContract({ ...call, chain: wallet.chain, gas: (estimate * 13n) / 10n + 50_000n });
       setBusy(`Waiting for BNB Chain to confirm: ${ACTION_NAMES[functionName] ?? functionName}`);
-      await waitFor(hash);
+      try {
+        await waitFor(hash);
+      } catch (err) {
+        // Reverted after mining: re-run the call now to surface the contract's reason (e.g. a stale price).
+        await publicClient.simulateContract(call);
+        throw err;
+      }
       log({ label, hash, tone: 'info' });
       return hash;
     },
@@ -189,7 +195,9 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     const [current, publishTime] = await publicClient.readContract({ address: cfg.oracle, abi: priceOracleAbi, functionName: 'latestPrice' });
     const maxAge = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'maxPriceAge' });
     const block = await publicClient.getBlock();
-    if (publishTime + maxAge > block.timestamp + 60n) return;
+    // Keep at least 5 minutes of freshness: a wallet confirmation can take a while, and the price must
+    // still be fresh when the transaction is mined, not just when the button was clicked.
+    if (publishTime + maxAge > block.timestamp + 300n) return;
     setBusy('Refreshing the simulated price first');
     await write('setPrice', [current], 'Simulated price refreshed', cfg.oracle, mockOracleAbi);
   }, [cfg, write]);
@@ -336,7 +344,7 @@ export function readable(e: unknown): string {
     return "Your wallet blocked this request: this site isn't allowed to use that account on BNB Smart Chain Testnet. Open your wallet, check this site is connected with BNB Smart Chain Testnet allowed, then try again.";
   }
   if (/User rejected|denied transaction|user denied/i.test(full)) return 'You cancelled the request in your wallet.';
-  if (/StalePrice/.test(full)) return 'The price feed is older than this desk accepts. On the live desk, wait for the next Chainlink update; on the demo desk, press Refresh.';
+  if (/StalePrice/.test(full)) return 'The price got too old before your transaction confirmed. On the demo desk, try again (the price refreshes first); on the live desk, wait for the next Chainlink update.';
   if (/ChallengeNotActive/.test(full)) return 'That needs an active challenge. Start a new one first.';
   if (/ChallengeAlreadyActive/.test(full)) return 'You already have an active challenge on this desk.';
   if (/CheckCooldown/.test(full)) return 'Someone checked this account recently. Only the trader can check again within the hour.';
