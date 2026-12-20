@@ -1,0 +1,218 @@
+import { useCallback, useEffect, useState } from 'react';
+import type { Address, Hash, Hex, WalletClient } from 'viem';
+
+import { blindDeskAbi, mockOracleAbi, priceOracleAbi } from '../abi';
+import type { DeskConfig } from '../config';
+import { publicClient, waitFor } from './chain';
+import { decryptPrivate, decryptPublicWithProof, encryptOrder } from './zama';
+
+export const STATUS = ['None', 'Active', 'Passed', 'Failed'] as const;
+export type Status = (typeof STATUS)[number];
+export const OUTCOME = ['Still active', 'Passed', 'Breached'] as const;
+
+export type Tier = {
+  startBalance: bigint;
+  profitTarget: bigint;
+  maxLoss: bigint;
+  maxPositionSize: bigint;
+};
+
+export type AccountView = {
+  status: Status;
+  tierId: number;
+  startedAt: bigint;
+  entryPrice: bigint;
+  positionUpdates: bigint;
+  lastCheckAt: bigint;
+  checkPending: boolean;
+};
+
+export type Handles = { cash: Hex; isLong: Hex; size: Hex; lastEquity: Hex; pendingOutcome: Hex };
+
+export type Revealed = {
+  /** Handles the values were decrypted from; a value is stale once its handle changes. */
+  from: Handles;
+  cash?: bigint;
+  isLong?: boolean;
+  size?: bigint;
+  equity?: bigint;
+};
+
+export type Activity = { label: string; hash?: Hash; at: number; tone: 'info' | 'good' | 'bad' };
+
+export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
+  const me = wallet?.account?.address as Address | undefined;
+  const [tier, setTier] = useState<Tier | null>(null);
+  const [price, setPrice] = useState<{ price: bigint; publishTime: bigint } | null>(null);
+  const [account, setAccount] = useState<AccountView | null>(null);
+  const [handles, setHandles] = useState<Handles | null>(null);
+  const [revealed, setRevealed] = useState<Revealed | null>(null);
+  const [lastOutcome, setLastOutcome] = useState<number | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [activity, setActivity] = useState<Activity[]>([]);
+
+  const log = useCallback((a: Omit<Activity, 'at'>) => setActivity((xs) => [{ ...a, at: Date.now() }, ...xs].slice(0, 12)), []);
+
+  const refresh = useCallback(async () => {
+    const [p, publishTime] = await publicClient.readContract({ address: cfg.oracle, abi: priceOracleAbi, functionName: 'latestPrice' });
+    setPrice({ price: p, publishTime });
+
+    let tierId = 0;
+    if (me) {
+      const a = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getAccount', args: [me] });
+      const view: AccountView = {
+        status: STATUS[a[0]] ?? 'None',
+        tierId: a[1],
+        startedAt: a[2],
+        entryPrice: a[3],
+        positionUpdates: a[4],
+        lastCheckAt: a[5],
+        checkPending: a[6],
+      };
+      setAccount(view);
+      tierId = view.status === 'None' ? 0 : view.tierId;
+      const h = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getEncryptedState', args: [me] });
+      setHandles({ cash: h[0], isLong: h[1], size: h[2], lastEquity: h[3], pendingOutcome: h[4] });
+    } else {
+      setAccount(null);
+      setHandles(null);
+    }
+    const t = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getTier', args: [tierId] });
+    setTier({ startBalance: t.startBalance, profitTarget: t.profitTarget, maxLoss: t.maxLoss, maxPositionSize: t.maxPositionSize });
+  }, [cfg, me]);
+
+  useEffect(() => {
+    setRevealed(null);
+    setLastOutcome(null);
+    setActivity([]);
+    setError(null);
+    refresh().catch((e) => setError(readable(e)));
+    const id = setInterval(() => refresh().catch(() => {}), 20_000);
+    return () => clearInterval(id);
+  }, [refresh]);
+
+  /** Runs one user action with a busy label and readable errors. */
+  const run = useCallback(
+    async (label: string, fn: () => Promise<void>) => {
+      setBusy(label);
+      setError(null);
+      try {
+        await fn();
+        await refresh();
+      } catch (e) {
+        const msg = readable(e);
+        setError(msg);
+        log({ label: `${label} failed: ${msg}`, tone: 'bad' });
+      } finally {
+        setBusy(null);
+      }
+    },
+    [refresh, log],
+  );
+
+  const write = useCallback(
+    async (functionName: string, args: readonly unknown[], label: string, address: Address = cfg.desk, abi: unknown = blindDeskAbi) => {
+      if (!wallet?.account) throw new Error('Connect a wallet first.');
+      const hash = await wallet.writeContract({
+        address,
+        abi: abi as typeof blindDeskAbi,
+        functionName: functionName as never,
+        args: args as never,
+        account: wallet.account,
+        chain: wallet.chain,
+      });
+      await waitFor(hash);
+      log({ label, hash, tone: 'info' });
+      return hash;
+    },
+    [wallet, cfg.desk, log],
+  );
+
+  const openChallenge = () => run('Opening challenge', async () => {
+    await write('openChallenge', [account?.tierId && account.status !== 'None' ? account.tierId : 0], 'Challenge opened');
+  });
+
+  const placeOrder = (isLong: boolean, sizeUnits: bigint, label: string) =>
+    run(label === 'decoy' ? 'Sending decoy' : 'Sealing order', async () => {
+      if (!me) throw new Error('Connect a wallet first.');
+      setBusy('Encrypting on your device');
+      const enc = await encryptOrder(cfg.desk, me, isLong, sizeUnits);
+      setBusy('Waiting for your wallet');
+      await write('setPosition', [enc.isLongHandle, enc.sizeHandle, enc.inputProof], label === 'decoy' ? 'Sealed update sent' : 'Sealed order sent');
+    });
+
+  const reveal = () => run('Revealing your numbers', async () => {
+    if (!wallet || !handles) throw new Error('Connect a wallet first.');
+    setBusy('Updating equity at the current price');
+    await write('markEquity', [], 'Equity marked');
+    const h = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getEncryptedState', args: [me!] });
+    const fresh: Handles = { cash: h[0], isLong: h[1], size: h[2], lastEquity: h[3], pendingOutcome: h[4] };
+    setBusy('Sign the permit in your wallet');
+    const values = await decryptPrivate(wallet, cfg.desk, [fresh.cash, fresh.isLong, fresh.size, fresh.lastEquity]);
+    setRevealed({
+      from: fresh,
+      cash: values.get(fresh.cash) as bigint | undefined,
+      isLong: values.get(fresh.isLong) as boolean | undefined,
+      size: values.get(fresh.size) as bigint | undefined,
+      equity: values.get(fresh.lastEquity) as bigint | undefined,
+    });
+    log({ label: 'Revealed to you only', tone: 'good' });
+  });
+
+  const settle = async () => {
+    const h = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getEncryptedState', args: [me!] });
+    setBusy('Zama network decrypting the outcome');
+    const res = await decryptPublicWithProof(h[4]);
+    setBusy('Verifying the proof on-chain');
+    await write('settleCheck', [me!, res.abiEncodedCleartexts, res.decryptionProof], `Outcome verified: ${OUTCOME[res.value] ?? res.value}`);
+    setLastOutcome(res.value);
+    log({ label: `Rule check: ${OUTCOME[res.value] ?? res.value}`, tone: res.value === 2 ? 'bad' : res.value === 1 ? 'good' : 'info' });
+  };
+
+  const checkRules = () => run('Checking rules', async () => {
+    if (!me) throw new Error('Connect a wallet first.');
+    if (!account?.checkPending) await write('requestCheck', [me], 'Rule check requested');
+    await settle();
+  });
+
+  const movePrice = (bps: number) => run('Moving the simulated price', async () => {
+    if (!price) return;
+    const next = (price.price * BigInt(10_000 + bps)) / 10_000n;
+    await write('setPrice', [next], `Simulated price ${bps > 0 ? '+' : ''}${bps / 100}%`, cfg.oracle, mockOracleAbi);
+  });
+
+  const refreshPrice = () => run('Refreshing the simulated price', async () => {
+    if (!price) return;
+    await write('setPrice', [price.price], 'Simulated price refreshed', cfg.oracle, mockOracleAbi);
+  });
+
+  const revealedIsCurrent =
+    revealed !== null && handles !== null && revealed.from.cash === handles.cash && revealed.from.lastEquity === handles.lastEquity;
+
+  return {
+    me,
+    tier,
+    price,
+    account,
+    handles,
+    revealed: revealedIsCurrent ? revealed : null,
+    lastOutcome,
+    busy,
+    error,
+    activity,
+    actions: { openChallenge, placeOrder, reveal, checkRules, movePrice, refreshPrice, refresh: () => run('Refreshing', async () => {}) },
+  };
+}
+
+export function readable(e: unknown): string {
+  const err = e as { shortMessage?: string; message?: string; details?: string };
+  const text = err?.shortMessage ?? err?.message ?? String(e);
+  if (/User rejected|denied/i.test(text)) return 'You cancelled the request in your wallet.';
+  if (/StalePrice/.test(text)) return 'The price feed is older than this desk accepts. Try again after the next price update.';
+  if (/ChallengeNotActive/.test(text)) return 'You need an active challenge for that. Open one first.';
+  if (/ChallengeAlreadyActive/.test(text)) return 'You already have an active challenge on this desk.';
+  if (/CheckCooldown/.test(text)) return 'Someone checked this account recently. Only the trader can check again within the hour.';
+  if (/insufficient funds/i.test(text)) return 'Your wallet needs a little tBNB for gas. Get some from the BNB testnet faucet.';
+  return text.split('\n')[0];
+}
