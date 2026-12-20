@@ -52,7 +52,13 @@ export function Header(props: {
         </button>
       ) : (
         <button className="btn btn--ink connect" onClick={props.onConnect} disabled={props.connecting}>
-          {props.connecting ? 'Connecting…' : 'Connect wallet'}
+          {props.connecting ? (
+            'Connecting…'
+          ) : (
+            <>
+              Connect<span className="connect__more"> wallet</span>
+            </>
+          )}
         </button>
       )}
     </header>
