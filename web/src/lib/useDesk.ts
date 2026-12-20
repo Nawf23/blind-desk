@@ -3,7 +3,7 @@ import type { Address, Hash, Hex, WalletClient } from 'viem';
 
 import { blindDeskAbi, mockOracleAbi, priceOracleAbi } from '../abi';
 import type { DeskConfig } from '../config';
-import { publicClient, waitFor } from './chain';
+import { ensureWalletReady, publicClient, waitFor } from './chain';
 import { decryptPrivate, decryptPublicWithProof, encryptOrder } from './zama';
 
 export const STATUS = ['None', 'Active', 'Passed', 'Failed'] as const;
@@ -114,6 +114,7 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
   const write = useCallback(
     async (functionName: string, args: readonly unknown[], label: string, address: Address = cfg.desk, abi: unknown = blindDeskAbi) => {
       if (!wallet?.account) throw new Error('Connect a wallet first.');
+      await ensureWalletReady(wallet.account.address);
       const hash = await wallet.writeContract({
         address,
         abi: abi as typeof blindDeskAbi,
@@ -206,8 +207,13 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
 }
 
 export function readable(e: unknown): string {
-  const err = e as { shortMessage?: string; message?: string; details?: string };
+  const err = e as { shortMessage?: string; message?: string; details?: string; code?: number; cause?: { code?: number } };
+  console.error('[Blind Desk]', e);
   const text = err?.shortMessage ?? err?.message ?? String(e);
+  const code = err?.code ?? err?.cause?.code;
+  if (code === 4100 || /not been authorized/i.test(text)) {
+    return 'Your wallet blocked this request: this site isn\'t allowed to use that account on BNB Smart Chain Testnet. Open your wallet, check this site is connected with BNB Smart Chain Testnet allowed, then try again.';
+  }
   if (/User rejected|denied/i.test(text)) return 'You cancelled the request in your wallet.';
   if (/StalePrice/.test(text)) return 'The price feed is older than this desk accepts. Try again after the next price update.';
   if (/ChallengeNotActive/.test(text)) return 'You need an active challenge for that. Open one first.';

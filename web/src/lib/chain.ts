@@ -47,12 +47,39 @@ export function discoverWallets(waitMs = 400): Promise<WalletOption[]> {
   });
 }
 
+let activeProvider: EIP1193Provider | null = null;
+
 export async function connectWallet(provider: EIP1193Provider): Promise<WalletClient> {
   const [account] = (await provider.request({ method: 'eth_requestAccounts' })) as Address[];
   if (!account) throw new Error('The wallet did not share an account.');
 
   await ensureBscTestnet(provider);
+  activeProvider = provider;
   return createWalletClient({ account, chain: bscTestnet, transport: custom(provider) });
+}
+
+/**
+ * Makes sure the wallet still lets this site use `account` on BSC testnet before a transaction.
+ * Some wallets (recent MetaMask) grant permission per site AND per network; if it's missing they
+ * reject with code 4100, so we ask again.
+ */
+export async function ensureWalletReady(account: Address) {
+  const provider = activeProvider;
+  if (!provider) throw new Error('Connect a wallet first.');
+
+  let accounts = ((await provider.request({ method: 'eth_accounts' })) as string[]).map((a) => a.toLowerCase());
+  if (!accounts.includes(account.toLowerCase())) {
+    try {
+      await provider.request({ method: 'wallet_requestPermissions', params: [{ eth_accounts: {} }] });
+    } catch (err) {
+      if ((err as { code?: number }).code !== -32601) throw err; // method not supported: fall through
+    }
+    accounts = ((await provider.request({ method: 'eth_requestAccounts' })) as string[]).map((a) => a.toLowerCase());
+    if (!accounts.includes(account.toLowerCase())) {
+      throw new Error(`Your wallet switched to another account. Switch back to ${account} or reconnect.`);
+    }
+  }
+  await ensureBscTestnet(provider);
 }
 
 async function ensureBscTestnet(provider: EIP1193Provider) {
