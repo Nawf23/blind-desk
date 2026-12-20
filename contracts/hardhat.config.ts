@@ -10,9 +10,13 @@ export default defineConfig({
     profiles: {
       default: {
         version: '0.8.27',
+        // Optional: use a local compiler file instead of downloading one (set SOLC_PATH).
+        ...(process.env.SOLC_PATH ? { path: process.env.SOLC_PATH } : {}),
       },
       production: {
         version: '0.8.27',
+        // Optional: use a local compiler file instead of downloading one (set SOLC_PATH).
+        ...(process.env.SOLC_PATH ? { path: process.env.SOLC_PATH } : {}),
         settings: {
           optimizer: {
             enabled: true,
