@@ -20,14 +20,34 @@ declare global {
 
 export const publicClient = createPublicClient({ chain: bscTestnet, transport: http(RPC_URL) });
 
-export function hasInjectedWallet(): boolean {
-  return typeof window !== 'undefined' && window.ethereum !== undefined;
+export type WalletOption = { id: string; name: string; icon?: string; provider: EIP1193Provider };
+
+type AnnounceEvent = CustomEvent<{
+  info: { uuid: string; name: string; icon: string; rdns: string };
+  provider: EIP1193Provider;
+}>;
+
+/** Lists installed browser wallets (EIP-6963), so the user picks one instead of whichever grabbed window.ethereum. */
+export function discoverWallets(waitMs = 400): Promise<WalletOption[]> {
+  return new Promise((resolve) => {
+    const found = new Map<string, WalletOption>();
+    const onAnnounce = (event: Event) => {
+      const { info, provider } = (event as AnnounceEvent).detail;
+      found.set(info.rdns || info.uuid, { id: info.rdns || info.uuid, name: info.name, icon: info.icon, provider });
+    };
+    window.addEventListener('eip6963:announceProvider', onAnnounce);
+    window.dispatchEvent(new Event('eip6963:requestProvider'));
+    setTimeout(() => {
+      window.removeEventListener('eip6963:announceProvider', onAnnounce);
+      if (found.size === 0 && window.ethereum) {
+        found.set('injected', { id: 'injected', name: 'Browser wallet', provider: window.ethereum });
+      }
+      resolve([...found.values()]);
+    }, waitMs);
+  });
 }
 
-export async function connectWallet(): Promise<WalletClient> {
-  const provider = window.ethereum;
-  if (!provider) throw new Error('No browser wallet found. Install MetaMask or Rabby, then reload this page.');
-
+export async function connectWallet(provider: EIP1193Provider): Promise<WalletClient> {
   const [account] = (await provider.request({ method: 'eth_requestAccounts' })) as Address[];
   if (!account) throw new Error('The wallet did not share an account.');
 

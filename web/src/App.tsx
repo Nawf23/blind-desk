@@ -14,7 +14,7 @@ import {
   TwoViews,
 } from './components';
 import { DESKS, type DeskId } from './config';
-import { connectWallet } from './lib/chain';
+import { type WalletOption, connectWallet, discoverWallets } from './lib/chain';
 import { readable, useDesk } from './lib/useDesk';
 import { getZama } from './lib/zama';
 
@@ -24,6 +24,8 @@ export default function App() {
   const [connecting, setConnecting] = useState(false);
   const [connectError, setConnectError] = useState<string | null>(null);
   const [zamaState, setZamaState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const [walletChoices, setWalletChoices] = useState<WalletOption[] | null>(null);
+  const [walletName, setWalletName] = useState<string | null>(null);
 
   const cfg = DESKS[deskId];
   const d = useDesk(cfg, wallet);
@@ -42,12 +44,24 @@ export default function App() {
   }, [deskId]);
 
   async function onConnect() {
-    setConnecting(true);
     setConnectError(null);
+    const options = await discoverWallets();
+    if (options.length === 0) {
+      setConnectError('No browser wallet found. Install MetaMask or Rabby, then reload this page.');
+      return;
+    }
+    if (options.length === 1) await useWallet(options[0]);
+    else setWalletChoices(options);
+  }
+
+  async function useWallet(option: WalletOption) {
+    setWalletChoices(null);
+    setConnecting(true);
     try {
-      setWallet(await connectWallet());
+      setWallet(await connectWallet(option.provider));
+      setWalletName(option.name);
     } catch (e) {
-      setConnectError(readable(e));
+      setConnectError(`${option.name}: ${readable(e)}`);
     } finally {
       setConnecting(false);
     }
@@ -55,7 +69,28 @@ export default function App() {
 
   return (
     <div className="page">
-      <Header deskId={deskId} onDesk={setDeskId} address={d.me} onConnect={onConnect} connecting={connecting} />
+      <Header deskId={deskId} onDesk={setDeskId} address={d.me} walletName={walletName} onConnect={onConnect} connecting={connecting} />
+      {walletChoices && (
+        <div className="picker" role="dialog" aria-modal="true" aria-labelledby="picker-h">
+          <div className="picker__box">
+            <h2 id="picker-h">Choose a wallet</h2>
+            <p>Use the wallet that holds your BNB Smart Chain testnet account. Some wallets don't support testnets.</p>
+            <ul>
+              {walletChoices.map((w) => (
+                <li key={w.id}>
+                  <button className="picker__option" onClick={() => useWallet(w)}>
+                    {w.icon && <img src={w.icon} alt="" width={28} height={28} />}
+                    <span>{w.name}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <button className="btn btn--line" onClick={() => setWalletChoices(null)}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
       <DemoNotice cfg={cfg} />
       {connectError && <p className="notice notice--bad">{connectError}</p>}
 

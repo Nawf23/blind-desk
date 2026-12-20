@@ -19,6 +19,7 @@ export function Header(props: {
   deskId: DeskId;
   onDesk: (d: DeskId) => void;
   address?: string;
+  walletName?: string | null;
   onConnect: () => void;
   connecting: boolean;
 }) {
@@ -41,7 +42,10 @@ export function Header(props: {
         ))}
       </div>
       {props.address ? (
-        <span className="wallet">{shortAddress(props.address)}</span>
+        <button className="wallet" onClick={props.onConnect} title="Switch wallet">
+          {props.walletName ? `${props.walletName}: ` : ''}
+          {shortAddress(props.address)}
+        </button>
       ) : (
         <button className="btn btn--ink" onClick={props.onConnect} disabled={props.connecting}>
           {props.connecting ? 'Connecting…' : 'Connect wallet'}
