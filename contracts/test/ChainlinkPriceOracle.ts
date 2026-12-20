@@ -29,8 +29,9 @@ void describe('ChainlinkPriceOracle', async function () {
   void it('works as Blind Desk price source', async function () {
     const feed = await viem.deployContract('MockAggregator', [8, 10_000_000_000_000n]);
     const oracle = await viem.deployContract('ChainlinkPriceOracle', [feed.address]);
-    const desk = await viem.deployContract('BlindDesk', [oracle.address, 3600n, 3600n]);
-    await desk.write.createTier([10_000_000_000n, 1_000_000_000n, 1_000_000_000n, 50_000_000_000n]);
+    const token = await viem.deployContract('TestConfidentialDollar', [0n]);
+    const desk = await viem.deployContract('BlindDesk', [oracle.address, token.address, 8000, 3600n, 3600n]);
+    await desk.write.createTier([10_000_000_000n, 1_000_000_000n, 1_000_000_000n, 50_000_000_000n, 0n]);
     await desk.write.openChallenge([0]);
     const [, , , entryPrice] = await desk.read.getAccount([(await viem.getWalletClients())[0].account.address]);
     assert.equal(entryPrice, 10_000_000_000_000n);

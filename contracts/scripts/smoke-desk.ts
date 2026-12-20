@@ -1,107 +1,105 @@
-// End-to-end check of Blind Desk on a live network (BSC testnet) using Zama's real relayer.
+// End-to-end check of Blind Desk v2 on BSC testnet using Zama's real network (demo desk).
 // Run: npx hardhat run --network bscTestnet scripts/smoke-desk.ts
-import { readFileSync } from 'node:fs';
-
 import { network } from 'hardhat';
-import { type Address, getAddress } from 'viem';
 
+import { deployedAddress } from './lib/deployment.js';
 import { createZamaClient, userDecrypt, withRetry } from './lib/zama.js';
 
 const usd = (n: number) => BigInt(Math.round(n * 1_000_000));
 const px = (n: number) => BigInt(Math.round(n * 100_000_000));
-const fmtUsd = (v: bigint) => `$${(Number(v) / 1_000_000).toLocaleString('en-US')}`;
+const fmtUsd = (v: bigint) => `$${(Number(v) / 1_000_000).toLocaleString('en-US', { maximumFractionDigits: 2 })}`;
 const STATUS = ['None', 'Active', 'Passed', 'Failed'];
 const OUTCOME = ['active', 'PASSED', 'BREACHED'];
 
-const connection = await network.create();
-const { viem } = connection;
+const { viem } = await network.create();
 const [wallet] = await viem.getWalletClients();
 const publicClient = await viem.getPublicClient();
 const chainId = await publicClient.getChainId();
-
-const deployed = JSON.parse(
-  readFileSync(new URL(`../ignition/deployments/chain-${chainId}/deployed_addresses.json`, import.meta.url), 'utf8'),
-) as Record<string, string>;
-const deskAddress = getAddress(deployed['BlindDeskDemoModule#BlindDesk']) as Address;
-const oracleAddress = getAddress(deployed['BlindDeskDemoModule#MockPriceOracle']) as Address;
-
-const desk = await viem.getContractAt('BlindDesk', deskAddress);
-const oracle = await viem.getContractAt('MockPriceOracle', oracleAddress);
 const me = wallet.account.address;
 
-process.stdout.write('Loading Zama encryption runtime ... ');
-const zama = await createZamaClient(publicClient);
-console.log('ok');
+const deskAddress = deployedAddress(chainId, 'BlindDeskV2Module#DemoDesk');
+const desk = await viem.getContractAt('BlindDesk', deskAddress);
+const oracle = await viem.getContractAt('MockPriceOracle', deployedAddress(chainId, 'BlindDeskV2Module#MockPriceOracle'));
+const tokenAddress = deployedAddress(chainId, 'BlindDeskV2Module#TestConfidentialDollar');
+const token = await viem.getContractAt('TestConfidentialDollar', tokenAddress);
 
 async function send(label: string, hash: `0x${string}`) {
   process.stdout.write(`  ${label} ... `);
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
   if (receipt.status !== 'success') throw new Error(`${label} failed: ${hash}`);
-  console.log(`ok (gas ${receipt.gasUsed}) https://testnet.bscscan.com/tx/${hash}`);
-  return receipt;
+  console.log(`ok https://testnet.bscscan.com/tx/${hash}`);
 }
 
-async function settlePendingCheck() {
-  const [, , , , pendingOutcome] = await desk.read.getEncryptedState([me]);
-  process.stdout.write('  Zama network decrypting the outcome ... ');
-  const { clearValues, checkSignaturesArgs } = await withRetry('public decryption', () =>
-    zama.decryptPublicValuesWithSignatures({ encryptedValues: [pendingOutcome] }),
-  );
-  const clearValue = Number(clearValues[0]?.value);
-  console.log(`outcome = ${OUTCOME[clearValue] ?? clearValue}`);
-  await send(
-    'settleCheck (proof verified on-chain)',
-    await desk.write.settleCheck([me, checkSignaturesArgs.abiEncodedCleartexts, checkSignaturesArgs.decryptionProof]),
-  );
-}
+process.stdout.write('Loading Zama encryption ... ');
+const zama = await createZamaClient(publicClient);
+console.log('ok');
+const privately = async (contract: `0x${string}`, handle: `0x${string}`) =>
+  BigInt(String(await withRetry('private decryption', () => userDecrypt(zama, wallet, contract, handle))));
 
-console.log(`Blind Desk ${deskAddress} on chain ${chainId}, trader ${me}\n`);
+console.log(`\nDemo desk ${deskAddress}, trader ${me}\n`);
 
-console.log('1. Fresh oracle price: BTC = $100,000');
+console.log('1. Fresh simulated price: BTC = $100,000');
 await send('setPrice', await oracle.write.setPrice([px(100_000)]));
 
 let [status, , , , , , checkPending] = await desk.read.getAccount([me]);
-if (checkPending) {
-  console.log('   (a check from an earlier run is pending, settling it first)');
-  await settlePendingCheck();
-  [status] = await desk.read.getAccount([me]);
-}
 if (STATUS[status] !== 'Active') {
-  console.log('2. Open a $10,000 challenge (tier 0)');
+  console.log('2. Pay the $100 fee in confidential dollars and open a challenge');
+  // The firm's deployer received the initial supply; other wallets use the faucet.
+  await send('allow the desk to collect the fee', await token.write.setOperator([deskAddress, 2_000_000_000]));
   await send('openChallenge', await desk.write.openChallenge([0]));
 } else {
   console.log('2. Challenge already active, reusing it');
 }
+if (checkPending) console.log('   (a check is pending from an earlier run; it will be settled below)');
 
-console.log('3. Encrypted position: LONG $20,000 (nobody but you can see this)');
-process.stdout.write('  encrypting locally (first run downloads Zama\'s public key, ~1 min) ... ');
-const t0 = Date.now();
-const input = await withRetry('encryption', () => zama.encryptValues({
-  values: [
-    { type: 'ebool', value: true },
-    { type: 'euint64', value: usd(20_000) },
-  ],
-  contractAddress: deskAddress,
-  userAddress: me,
-}));
-console.log(`ok (${Math.round((Date.now() - t0) / 1000)}s)`);
-await send(
-  'setPosition',
-  await desk.write.setPosition([input.encryptedValues[0], input.encryptedValues[1], input.inputProof]),
+console.log('3. Sealed order: LONG $20,000 (keep = false)');
+const enc = await withRetry('encryption', () =>
+  zama.encryptValues({
+    values: [
+      { type: 'ebool', value: true },
+      { type: 'euint64', value: usd(20_000) },
+      { type: 'ebool', value: false },
+    ],
+    contractAddress: deskAddress,
+    userAddress: me,
+  }),
 );
+await send('setPosition', await desk.write.setPosition([enc.encryptedValues[0], enc.encryptedValues[1], enc.encryptedValues[2], enc.inputProof]));
 
-console.log('4. Price moves +5%: BTC = $105,000');
-await send('setPrice', await oracle.write.setPrice([px(105_000)]));
+console.log('4. Decoy update that keeps the position (keep = true)');
+const decoy = await withRetry('encryption', () =>
+  zama.encryptValues({
+    values: [
+      { type: 'ebool', value: false },
+      { type: 'euint64', value: 0n },
+      { type: 'ebool', value: true },
+    ],
+    contractAddress: deskAddress,
+    userAddress: me,
+  }),
+);
+await send('setPosition (decoy)', await desk.write.setPosition([decoy.encryptedValues[0], decoy.encryptedValues[1], decoy.encryptedValues[2], decoy.inputProof]));
 
-console.log('5. Mark equity and decrypt it privately (only your wallet can do this)');
+console.log('5. Price +5.5%: BTC = $105,500');
+await send('setPrice', await oracle.write.setPrice([px(105_500)]));
 await send('markEquity', await desk.write.markEquity());
 const [, , , lastEquity] = await desk.read.getEncryptedState([me]);
-const equity = BigInt(String(await withRetry('private decryption', () => userDecrypt(zama, wallet, deskAddress, lastEquity))));
-console.log(`  your equity: ${fmtUsd(equity)}`);
+console.log(`  your equity (private): ${fmtUsd(await privately(deskAddress, lastEquity))}`);
 
-console.log('6. Rule check: only one encrypted number (0/1/2) is made public');
-await send('requestCheck', await desk.write.requestCheck([me]));
-await settlePendingCheck();
+console.log('6. Rule check, verified decryption, encrypted payout');
+[, , , , , , checkPending] = await desk.read.getAccount([me]);
+if (!checkPending) await send('requestCheck', await desk.write.requestCheck([me]));
+const [, , , , pendingOutcome] = await desk.read.getEncryptedState([me]);
+const res = await withRetry('public decryption', () => zama.decryptPublicValuesWithSignatures({ encryptedValues: [pendingOutcome] }));
+console.log(`  outcome = ${OUTCOME[Number(res.clearValues[0]?.value)]}`);
+await send(
+  'settleCheck',
+  await desk.write.settleCheck([me, res.checkSignaturesArgs.abiEncodedCleartexts, res.checkSignaturesArgs.decryptionProof]),
+);
 
 [status] = await desk.read.getAccount([me]);
 console.log(`\nChallenge status: ${STATUS[status]}`);
+if (STATUS[status] === 'Passed') {
+  const payout = await desk.read.getPayout([me]);
+  console.log(`Your payout (private, encrypted on-chain): ${fmtUsd(await privately(deskAddress, payout))}`);
+}
