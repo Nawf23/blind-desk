@@ -11,8 +11,12 @@ export function Sealed({ width = '8ch', label = 'Hidden' }: { width?: string; la
   return <span className="sealed" style={{ width }} role="img" aria-label={label} />;
 }
 
-function Figure({ value, width, revealed }: { value?: string; width: string; revealed: boolean }) {
-  return revealed && value !== undefined ? <span className="figure figure--open">{value}</span> : <Sealed width={width} />;
+function Figure({ value, width, revealed, lift }: { value?: string; width: string; revealed: boolean; lift: boolean }) {
+  return revealed && value !== undefined ? (
+    <span className={`figure${lift ? ' figure--lift' : ''}`}>{value}</span>
+  ) : (
+    <Sealed width={width} />
+  );
 }
 
 export function Header(props: {
@@ -99,7 +103,7 @@ export function TwoViews({ d }: { d: Desk }) {
             <div key={row.label}>
               <dt>{row.label}</dt>
               <dd>
-                <Figure value={row.you} width={row.width} revealed={open} />
+                <Figure value={row.you} width={row.width} revealed={open} lift={!example} />
               </dd>
             </div>
           ))}
@@ -127,8 +131,16 @@ export function TwoViews({ d }: { d: Desk }) {
           ))}
           <div className="view__result">
             <dt>Result</dt>
-            <dd className={`result result--${outcome === 2 || status === 'Failed' ? 'bad' : outcome === 1 || status === 'Passed' ? 'good' : 'neutral'}`}>
-              {status === 'Passed' ? 'Passed' : status === 'Failed' ? 'Breached' : outcome !== null ? OUTCOME[outcome] : 'Still active'}
+            <dd className={`result result--${example || outcome === 1 || status === 'Passed' ? 'good' : outcome === 2 || status === 'Failed' ? 'bad' : 'neutral'}`}>
+              {example
+                ? 'Passed'
+                : status === 'Passed'
+                  ? 'Passed'
+                  : status === 'Failed'
+                    ? 'Breached'
+                    : outcome !== null
+                      ? OUTCOME[outcome]
+                      : 'Still active'}
             </dd>
           </div>
         </dl>

@@ -47,7 +47,7 @@ export default function App() {
     setConnectError(null);
     const options = await discoverWallets();
     if (options.length === 0) {
-      setConnectError('No browser wallet found. Install MetaMask or Rabby, then reload this page.');
+      setConnectError('No browser wallet found. On a computer, install MetaMask or Rabby and reload. On a phone, open this page in your wallet app\'s built-in browser.');
       return;
     }
     if (options.length === 1) await useWallet(options[0]);

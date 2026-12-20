@@ -264,8 +264,8 @@ h3 {
   font-weight: 700;
 }
 
-.figure--open {
-  animation: lift 420ms ease-out;
+.figure--lift {
+  animation: lift 420ms ease-out both;
 }
 
 @keyframes lift {
@@ -287,6 +287,7 @@ h3 {
 
 .view {
   padding: 1.5rem 1.75rem 1.75rem;
+  min-width: 0;
 }
 
 .view + .view {
@@ -382,6 +383,10 @@ h3 {
 }
 
 /* Desk: account ticket + order ticket */
+.desk > * {
+  min-width: 0;
+}
+
 .desk {
   display: grid;
   grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
@@ -393,6 +398,10 @@ h3 {
 .desk__right {
   display: grid;
   gap: var(--gap);
+}
+
+.desk__right > * {
+  min-width: 0;
 }
 
 .ticket {
@@ -511,6 +520,8 @@ h3 {
 }
 
 .field input {
+  width: 100%;
+  min-width: 0;
   font: inherit;
   font-size: var(--step-2);
   font-weight: 700;
@@ -675,6 +686,22 @@ h3 {
     flex-wrap: wrap;
   }
 
+  .view {
+    padding: 1.25rem 1.1rem 1.4rem;
+  }
+
+  .view dd {
+    font-size: var(--step-1);
+  }
+
+  .ticket {
+    padding: 1.2rem 1.1rem 1.4rem;
+  }
+
+  .order__minor {
+    flex-wrap: wrap;
+  }
+
   .wordmark {
     width: 100%;
   }
@@ -689,7 +716,7 @@ h3 {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .figure--open,
+  .figure--lift,
   .progress__dot {
     animation: none;
   }
