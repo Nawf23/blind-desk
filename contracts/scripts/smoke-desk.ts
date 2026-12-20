@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { network } from 'hardhat';
 import { type Address, getAddress } from 'viem';
 
-import { createZamaClient, userDecrypt } from './lib/zama.js';
+import { createZamaClient, userDecrypt, withRetry } from './lib/zama.js';
 
 const usd = (n: number) => BigInt(Math.round(n * 1_000_000));
 const px = (n: number) => BigInt(Math.round(n * 100_000_000));
@@ -44,9 +44,9 @@ async function send(label: string, hash: `0x${string}`) {
 async function settlePendingCheck() {
   const [, , , , pendingOutcome] = await desk.read.getEncryptedState([me]);
   process.stdout.write('  Zama network decrypting the outcome ... ');
-  const { clearValues, checkSignaturesArgs } = await zama.decryptPublicValuesWithSignatures({
-    encryptedValues: [pendingOutcome],
-  });
+  const { clearValues, checkSignaturesArgs } = await withRetry('public decryption', () =>
+    zama.decryptPublicValuesWithSignatures({ encryptedValues: [pendingOutcome] }),
+  );
   const clearValue = Number(clearValues[0]?.value);
   console.log(`outcome = ${OUTCOME[clearValue] ?? clearValue}`);
   await send(
@@ -74,16 +74,17 @@ if (STATUS[status] !== 'Active') {
 }
 
 console.log('3. Encrypted position: LONG $20,000 (nobody but you can see this)');
-process.stdout.write('  encrypting locally ... ');
-const input = await zama.encryptValues({
+process.stdout.write('  encrypting locally (first run downloads Zama\'s public key, ~1 min) ... ');
+const t0 = Date.now();
+const input = await withRetry('encryption', () => zama.encryptValues({
   values: [
     { type: 'ebool', value: true },
     { type: 'euint64', value: usd(20_000) },
   ],
   contractAddress: deskAddress,
   userAddress: me,
-});
-console.log('ok');
+}));
+console.log(`ok (${Math.round((Date.now() - t0) / 1000)}s)`);
 await send(
   'setPosition',
   await desk.write.setPosition([input.encryptedValues[0], input.encryptedValues[1], input.inputProof]),
@@ -95,7 +96,7 @@ await send('setPrice', await oracle.write.setPrice([px(105_000)]));
 console.log('5. Mark equity and decrypt it privately (only your wallet can do this)');
 await send('markEquity', await desk.write.markEquity());
 const [, , , lastEquity] = await desk.read.getEncryptedState([me]);
-const equity = BigInt(String(await userDecrypt(zama, wallet, deskAddress, lastEquity)));
+const equity = BigInt(String(await withRetry('private decryption', () => userDecrypt(zama, wallet, deskAddress, lastEquity))));
 console.log(`  your equity: ${fmtUsd(equity)}`);
 
 console.log('6. Rule check: only one encrypted number (0/1/2) is made public');

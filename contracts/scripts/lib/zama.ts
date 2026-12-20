@@ -22,6 +22,20 @@ export async function createZamaClient(publicClient: PublicClient) {
 
 export type ZamaClient = Awaited<ReturnType<typeof createZamaClient>>;
 
+/** Retry network-heavy steps (the first encryption downloads Zama's large public key). */
+export async function withRetry<T>(label: string, fn: () => Promise<T>, attempts = 4): Promise<T> {
+  for (let i = 1; ; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      if (i >= attempts) throw err;
+      const wait = 3000 * i;
+      console.log(`\n  ${label} failed (${(err as Error).message}); retrying in ${wait / 1000}s [${i}/${attempts - 1}]`);
+      await new Promise((r) => setTimeout(r, wait));
+    }
+  }
+}
+
 /** Decrypt a value only `wallet` is allowed to read. The wallet signs a short-lived permit. */
 export async function userDecrypt(
   client: ZamaClient,
