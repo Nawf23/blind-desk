@@ -115,14 +115,17 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     async (functionName: string, args: readonly unknown[], label: string, address: Address = cfg.desk, abi: unknown = blindDeskAbi) => {
       if (!wallet?.account) throw new Error('Connect a wallet first.');
       await ensureWalletReady(wallet.account.address);
-      const hash = await wallet.writeContract({
+      const call = {
         address,
         abi: abi as typeof blindDeskAbi,
         functionName: functionName as never,
         args: args as never,
         account: wallet.account,
-        chain: wallet.chain,
-      });
+      };
+      // Dry-run first: if the contract would refuse, show its reason instead of a wallet gas error.
+      await publicClient.simulateContract(call);
+      const estimate = await publicClient.estimateContractGas(call);
+      const hash = await wallet.writeContract({ ...call, chain: wallet.chain, gas: (estimate * 13n) / 10n + 50_000n });
       await waitFor(hash);
       log({ label, hash, tone: 'info' });
       return hash;
@@ -130,13 +133,28 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     [wallet, cfg.desk, log],
   );
 
+  /** On the demo desk the simulated price goes stale after 10 minutes; refresh it before acting. */
+  const freshenDemoPrice = useCallback(async () => {
+    if (!cfg.simulatedPrice) return;
+    const [current, publishTime] = await publicClient.readContract({ address: cfg.oracle, abi: priceOracleAbi, functionName: 'latestPrice' });
+    const maxAge = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'maxPriceAge' });
+    const block = await publicClient.getBlock();
+    if (publishTime + maxAge > block.timestamp + 60n) return;
+    setBusy('Refreshing the simulated price first');
+    await write('setPrice', [current], 'Simulated price refreshed', cfg.oracle, mockOracleAbi);
+  }, [cfg, write]);
+
   const openChallenge = () => run('Opening challenge', async () => {
-    await write('openChallenge', [account?.tierId && account.status !== 'None' ? account.tierId : 0], 'Challenge opened');
+    await freshenDemoPrice();
+    await write('openChallenge', [0], 'Challenge opened');
+    setLastOutcome(null);
+    setRevealed(null);
   });
 
   const placeOrder = (isLong: boolean, sizeUnits: bigint, label: string) =>
     run(label === 'decoy' ? 'Sending decoy' : 'Sealing order', async () => {
       if (!me) throw new Error('Connect a wallet first.');
+      await freshenDemoPrice();
       setBusy('Encrypting on your device');
       const enc = await encryptOrder(cfg.desk, me, isLong, sizeUnits);
       setBusy('Waiting for your wallet');
@@ -145,8 +163,11 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
 
   const reveal = () => run('Revealing your numbers', async () => {
     if (!wallet || !handles) throw new Error('Connect a wallet first.');
-    setBusy('Updating equity at the current price');
-    await write('markEquity', [], 'Equity marked');
+    if (account?.status === 'Active') {
+      await freshenDemoPrice();
+      setBusy('Updating equity at the current price');
+      await write('markEquity', [], 'Equity marked');
+    }
     const h = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getEncryptedState', args: [me!] });
     const fresh: Handles = { cash: h[0], isLong: h[1], size: h[2], lastEquity: h[3], pendingOutcome: h[4] };
     setBusy('Sign the permit in your wallet');
@@ -173,7 +194,10 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
 
   const checkRules = () => run('Checking rules', async () => {
     if (!me) throw new Error('Connect a wallet first.');
-    if (!account?.checkPending) await write('requestCheck', [me], 'Rule check requested');
+    if (!account?.checkPending) {
+      await freshenDemoPrice();
+      await write('requestCheck', [me], 'Rule check requested');
+    }
     await settle();
   });
 
@@ -207,18 +231,28 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
 }
 
 export function readable(e: unknown): string {
-  const err = e as { shortMessage?: string; message?: string; details?: string; code?: number; cause?: { code?: number } };
   console.error('[Blind Desk]', e);
-  const text = err?.shortMessage ?? err?.message ?? String(e);
-  const code = err?.code ?? err?.cause?.code;
-  if (code === 4100 || /not been authorized/i.test(text)) {
-    return 'Your wallet blocked this request: this site isn\'t allowed to use that account on BNB Smart Chain Testnet. Open your wallet, check this site is connected with BNB Smart Chain Testnet allowed, then try again.';
+  const err = e as { shortMessage?: string; message?: string; code?: number; cause?: unknown };
+  const full = collectText(e);
+  const code = err?.code ?? (err?.cause as { code?: number } | undefined)?.code;
+
+  if (code === 4100 || /not been authorized/i.test(full)) {
+    return "Your wallet blocked this request: this site isn't allowed to use that account on BNB Smart Chain Testnet. Open your wallet, check this site is connected with BNB Smart Chain Testnet allowed, then try again.";
   }
-  if (/User rejected|denied/i.test(text)) return 'You cancelled the request in your wallet.';
-  if (/StalePrice/.test(text)) return 'The price feed is older than this desk accepts. Try again after the next price update.';
-  if (/ChallengeNotActive/.test(text)) return 'You need an active challenge for that. Open one first.';
-  if (/ChallengeAlreadyActive/.test(text)) return 'You already have an active challenge on this desk.';
-  if (/CheckCooldown/.test(text)) return 'Someone checked this account recently. Only the trader can check again within the hour.';
-  if (/insufficient funds/i.test(text)) return 'Your wallet needs a little tBNB for gas. Get some from the BNB testnet faucet.';
-  return text.split('\n')[0];
+  if (/User rejected|denied transaction|user denied/i.test(full)) return 'You cancelled the request in your wallet.';
+  if (/StalePrice/.test(full)) return 'The price feed is older than this desk accepts. On the live desk, wait for the next Chainlink update; on the demo desk, press Refresh.';
+  if (/ChallengeNotActive/.test(full)) return 'That needs an active challenge. Start a new one first.';
+  if (/ChallengeAlreadyActive/.test(full)) return 'You already have an active challenge on this desk.';
+  if (/CheckCooldown/.test(full)) return 'Someone checked this account recently. Only the trader can check again within the hour.';
+  if (/CheckAlreadyPending/.test(full)) return 'A rule check is already waiting to be settled. Press "Finish pending check".';
+  if (/TierInactive/.test(full)) return 'This challenge tier is closed to new traders.';
+  if (/insufficient funds/i.test(full)) return 'Your wallet needs a little tBNB for gas. Get some from the BNB testnet faucet.';
+  return (err?.shortMessage ?? err?.message ?? String(e)).split('\n')[0];
+}
+
+function collectText(e: unknown, depth = 0): string {
+  if (!e || depth > 6) return '';
+  if (typeof e === 'string') return e;
+  const o = e as { message?: string; shortMessage?: string; details?: string; data?: { errorName?: string }; cause?: unknown };
+  return [o.message, o.shortMessage, o.details, o.data?.errorName, collectText(o.cause, depth + 1)].filter(Boolean).join(' ');
 }
