@@ -38,6 +38,15 @@ export type Revealed = {
   equity?: bigint;
 };
 
+const ACTION_NAMES: Record<string, string> = {
+  openChallenge: 'open challenge',
+  setPosition: 'sealed order',
+  markEquity: 'update equity',
+  requestCheck: 'request rule check',
+  settleCheck: 'record verified result',
+  setPrice: 'set simulated price',
+};
+
 export type Activity = { label: string; hash?: Hash; at: number; tone: 'info' | 'good' | 'bad' };
 
 export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
@@ -125,7 +134,9 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
       // Dry-run first: if the contract would refuse, show its reason instead of a wallet gas error.
       await publicClient.simulateContract(call);
       const estimate = await publicClient.estimateContractGas(call);
+      setBusy(`Confirm in your wallet: ${ACTION_NAMES[functionName] ?? functionName}`);
       const hash = await wallet.writeContract({ ...call, chain: wallet.chain, gas: (estimate * 13n) / 10n + 50_000n });
+      setBusy(`Waiting for BNB Chain to confirm: ${ACTION_NAMES[functionName] ?? functionName}`);
       await waitFor(hash);
       log({ label, hash, tone: 'info' });
       return hash;
