@@ -6,8 +6,11 @@ Blind Desk is a prop-trading challenge on BNB Smart Chain where your trades are 
 
 Built for the BNB Chain Privacy Hackathon (Zama: Confidential Onchain Finance track).
 
+**Live app:** https://blind-desk.pages.dev (BNB Smart Chain testnet)
+
 > Work in progress.
 
 ## Layout
 
 - `contracts/` – Solidity contracts (Hardhat 3 + Zama FHEVM, BSC testnet chain 97)
+- `web/` – the website (Vite + React + viem + Zama SDK), deployed on Cloudflare Pages
