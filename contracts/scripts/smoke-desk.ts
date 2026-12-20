@@ -5,6 +5,8 @@ import { readFileSync } from 'node:fs';
 import { network } from 'hardhat';
 import { type Address, getAddress } from 'viem';
 
+import { createZamaClient, userDecrypt } from './lib/zama.js';
+
 const usd = (n: number) => BigInt(Math.round(n * 1_000_000));
 const px = (n: number) => BigInt(Math.round(n * 100_000_000));
 const fmtUsd = (v: bigint) => `$${(Number(v) / 1_000_000).toLocaleString('en-US')}`;
@@ -12,7 +14,7 @@ const STATUS = ['None', 'Active', 'Passed', 'Failed'];
 const OUTCOME = ['active', 'PASSED', 'BREACHED'];
 
 const connection = await network.create();
-const { fhevm, viem } = connection;
+const { viem } = connection;
 const [wallet] = await viem.getWalletClients();
 const publicClient = await viem.getPublicClient();
 const chainId = await publicClient.getChainId();
@@ -27,6 +29,10 @@ const desk = await viem.getContractAt('BlindDesk', deskAddress);
 const oracle = await viem.getContractAt('MockPriceOracle', oracleAddress);
 const me = wallet.account.address;
 
+process.stdout.write('Loading Zama encryption runtime ... ');
+const zama = await createZamaClient(publicClient);
+console.log('ok');
+
 async function send(label: string, hash: `0x${string}`) {
   process.stdout.write(`  ${label} ... `);
   const receipt = await publicClient.waitForTransactionReceipt({ hash });
@@ -38,9 +44,10 @@ async function send(label: string, hash: `0x${string}`) {
 async function settlePendingCheck() {
   const [, , , , pendingOutcome] = await desk.read.getEncryptedState([me]);
   process.stdout.write('  Zama network decrypting the outcome ... ');
-  const { clearValue, checkSignaturesArgs } = await fhevm.helpers.decryptPublicUint8WithSignatures({
-    euint8: pendingOutcome,
+  const { clearValues, checkSignaturesArgs } = await zama.decryptPublicValuesWithSignatures({
+    encryptedValues: [pendingOutcome],
   });
+  const clearValue = Number(clearValues[0]?.value);
   console.log(`outcome = ${OUTCOME[clearValue] ?? clearValue}`);
   await send(
     'settleCheck (proof verified on-chain)',
@@ -67,7 +74,8 @@ if (STATUS[status] !== 'Active') {
 }
 
 console.log('3. Encrypted position: LONG $20,000 (nobody but you can see this)');
-const input = await fhevm.client.encryptValues({
+process.stdout.write('  encrypting locally ... ');
+const input = await zama.encryptValues({
   values: [
     { type: 'ebool', value: true },
     { type: 'euint64', value: usd(20_000) },
@@ -75,6 +83,7 @@ const input = await fhevm.client.encryptValues({
   contractAddress: deskAddress,
   userAddress: me,
 });
+console.log('ok');
 await send(
   'setPosition',
   await desk.write.setPosition([input.encryptedValues[0], input.encryptedValues[1], input.inputProof]),
@@ -86,7 +95,7 @@ await send('setPrice', await oracle.write.setPrice([px(105_000)]));
 console.log('5. Mark equity and decrypt it privately (only your wallet can do this)');
 await send('markEquity', await desk.write.markEquity());
 const [, , , lastEquity] = await desk.read.getEncryptedState([me]);
-const equity = await fhevm.helpers.decryptUint64({ euint64: lastEquity, contractAddress: deskAddress, userAddress: me });
+const equity = BigInt(String(await userDecrypt(zama, wallet, deskAddress, lastEquity)));
 console.log(`  your equity: ${fmtUsd(equity)}`);
 
 console.log('6. Rule check: only one encrypted number (0/1/2) is made public');
