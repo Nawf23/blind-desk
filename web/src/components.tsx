@@ -99,6 +99,13 @@ export function TwoViews({ d }: { d: Desk }) {
     },
     { label: 'Equity', you: example ? '$11,000.00' : r?.equity !== undefined ? formatUsd(r.equity) : undefined, width: '9ch' },
   ];
+  if (example || status === 'Passed') {
+    rows.push({
+      label: 'Payout',
+      you: example ? '$900.00' : r?.payout !== undefined ? formatUsd(r.payout) : undefined,
+      width: '8ch',
+    });
+  }
 
   return (
     <section className="views" aria-label="What you see compared with what the firm sees">
@@ -150,7 +157,10 @@ export function TwoViews({ d }: { d: Desk }) {
             </dd>
           </div>
         </dl>
-        <p className="view__note">The firm's contract checks your rules on encrypted data. This one line is all it learns.</p>
+        <p className="view__note">
+          The firm's contract checks your rules on encrypted data and pays you without seeing the amount. The result is
+          all it learns.
+        </p>
       </div>
     </section>
   );
@@ -180,6 +190,14 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
           <dt>Largest position</dt>
           <dd>{t ? formatUsd(t.maxPositionSize, 0) : '…'}</dd>
         </div>
+        <div>
+          <dt>Fee</dt>
+          <dd>{t ? formatUsd(t.fee, 0) : '…'}</dd>
+        </div>
+        <div>
+          <dt>If you pass</dt>
+          <dd>Fee back + 80% of profit</dd>
+        </div>
       </dl>
       <dl className="status-list">
         <div>
@@ -193,6 +211,19 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
           <dt>Your challenge</dt>
           <dd className={`state state--${a?.status ?? 'None'}`}>{!d.me ? 'Wallet not connected' : a?.status === 'None' ? 'Not started' : a?.status}</dd>
         </div>
+        {d.me && (
+          <div>
+            <dt>Your test dollars</dt>
+            <dd>
+              {d.revealed?.walletBalance !== undefined ? (
+                formatUsd(d.revealed.walletBalance)
+              ) : (
+                <Sealed width="7ch" label="Hidden until you reveal it" />
+              )}
+              <small>encrypted balance</small>
+            </dd>
+          </div>
+        )}
         {a && a.status !== 'None' && (
           <>
             <div>
@@ -209,10 +240,28 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
           </>
         )}
       </dl>
-      {d.me && a && a.status !== 'Active' && (
-        <button className="btn btn--seal" onClick={d.actions.openChallenge} disabled={d.busy !== null}>
-          {a.status === 'None' ? 'Open a $10,000 challenge' : 'Start a new challenge'}
-        </button>
+      {d.me && (
+        <div className="ticket__actions">
+          {a && a.status !== 'Active' && (
+            <button className="btn btn--seal" onClick={d.actions.openChallenge} disabled={d.busy !== null}>
+              {a.status === 'None' ? 'Open a $10,000 challenge' : 'Start a new challenge'}
+              {t && t.fee > 0n ? ` (${formatUsd(t.fee, 0)} fee)` : ''}
+            </button>
+          )}
+          <button
+            className="btn btn--line"
+            onClick={d.actions.claimTestDollars}
+            disabled={d.busy !== null || !faucetReady(d.tokenView?.lastFaucetAt)}
+          >
+            Get 1,000 test dollars
+          </button>
+        </div>
+      )}
+      {d.me && a?.status !== 'Active' && (
+        <p className="hint">
+          The fee is paid in test dollars from your encrypted balance. If it can't be paid, the challenge still opens but
+          starts at $0, and nobody can tell from the chain.
+        </p>
       )}
       {cfg.simulatedPrice && d.me && (
         <div className="sim">
@@ -238,6 +287,10 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
       )}
     </section>
   );
+}
+
+function faucetReady(lastFaucetAt?: bigint) {
+  return !lastFaucetAt || Number(lastFaucetAt) + 3600 <= Math.floor(Date.now() / 1000);
 }
 
 export function OrderTicket({ d }: { d: Desk }) {
@@ -287,7 +340,7 @@ export function OrderTicket({ d }: { d: Desk }) {
         </button>
       </form>
       <div className="order__minor">
-        <button className="btn btn--line" disabled={!active || d.busy !== null} onClick={() => d.actions.placeOrder(true, 0n, 'order')}>
+        <button className="btn btn--line" disabled={!active || d.busy !== null} onClick={() => d.actions.placeOrder(true, 0n, 'close')}>
           Close position
         </button>
         <button
@@ -299,8 +352,8 @@ export function OrderTicket({ d }: { d: Desk }) {
         </button>
       </div>
       <p className="hint">
-        Closing and decoys both send size 0, so nobody can tell them from a real trade. A decoy closes any open position
-        too, so use it when you're flat.
+        A decoy keeps your position exactly as it is but sends an update that looks the same as a real trade on-chain, so
+        nobody can tell when you actually trade.
       </p>
       {!d.me && <p className="hint">Connect a wallet to trade.</p>}
       {d.me && !active && <p className="hint">Open a challenge to start trading.</p>}
@@ -362,24 +415,31 @@ export function HowItWorks() {
       <ol>
         <li>
           <h3>The firm publishes rules</h3>
-          <p>Account size, pass level, breach level and position cap are public and fixed once published.</p>
+          <p>Account size, pass and breach levels, position cap and fee are public and fixed once published.</p>
         </li>
         <li>
           <h3>You trade sealed</h3>
-          <p>Every order is encrypted in your browser with Zama FHE. Profit and loss are computed without decrypting it.</p>
+          <p>
+            You pay the fee in confidential dollars, then every order is encrypted in your browser with Zama FHE. Profit
+            and loss are computed without decrypting anything.
+          </p>
         </li>
         <li>
           <h3>Anyone can call a check</h3>
           <p>The contract evaluates your rules on encrypted equity and makes one number public: active, passed or breached.</p>
         </li>
         <li>
-          <h3>The result is proven</h3>
-          <p>Zama's network decrypts that number with a proof, and the contract rejects any result that doesn't match it.</p>
+          <h3>The result is proven, the payout private</h3>
+          <p>
+            Zama's network decrypts that number with a proof the contract checks. If you passed, your fee and 80% of the
+            profit are sent to you as an encrypted amount.
+          </p>
         </li>
       </ol>
       <p className="how__limits">
-        What stays public: the rules, the price, when you update your position, and each check's result. Rules are checked
-        when someone asks, not continuously, so a loss that recovers between checks can go unseen.
+        What stays public: the rules, the price, when you send an update (real or decoy), and each check's result. Your
+        balance, positions, profit, fee payment and payout stay encrypted. Rules are checked when someone asks, not
+        continuously, so a loss that recovers between checks can go unseen.
       </p>
     </section>
   );

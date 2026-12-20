@@ -41,49 +41,63 @@ export function getZama(): Promise<ZamaClient> {
   return pending;
 }
 
-export async function encryptOrder(contract: Address, user: Address, isLong: boolean, sizeUnits: bigint) {
+/** Encrypts an order on this device: direction, size and the "keep my position" decoy flag, with one proof. */
+export async function encryptOrder(contract: Address, user: Address, isLong: boolean, sizeUnits: bigint, keep: boolean) {
   const zama = await getZama();
   const res = await zama.encryptValues({
     values: [
       { type: 'ebool', value: isLong },
       { type: 'euint64', value: sizeUnits },
+      { type: 'ebool', value: keep },
     ],
     contractAddress: contract,
     userAddress: user,
   });
-  const [isLongHandle, sizeHandle] = res.encryptedValues;
-  return { isLongHandle: isLongHandle as Hex, sizeHandle: sizeHandle as Hex, inputProof: res.inputProof as Hex };
+  const [isLongHandle, sizeHandle, keepHandle] = res.encryptedValues;
+  return {
+    isLongHandle: isLongHandle as Hex,
+    sizeHandle: sizeHandle as Hex,
+    keepHandle: keepHandle as Hex,
+    inputProof: res.inputProof as Hex,
+  };
 }
 
 const ZERO = /^0x0+$/;
 
-/** Decrypts several private values with one wallet signature. Uninitialised handles are skipped. */
+/**
+ * Decrypts private values from one or more contracts with a single wallet signature.
+ * Uninitialised handles are skipped.
+ */
 export async function decryptPrivate(
   wallet: WalletClient,
-  contract: Address,
-  handles: Hex[],
+  items: { handle: Hex; contract: Address }[],
 ): Promise<Map<Hex, bigint | boolean>> {
   if (!wallet.account) throw new Error('Connect a wallet first.');
-  const wanted = handles.filter((h) => !ZERO.test(h));
+  const wanted = items.filter((i) => !ZERO.test(i.handle));
   const out = new Map<Hex, bigint | boolean>();
   if (wanted.length === 0) return out;
 
   const zama = await getZama();
+  const contracts = [...new Set(wanted.map((i) => i.contract))];
   const transportKeyPair = await zama.generateTransportKeyPair();
   const signedPermit = await zama.signLegacyDecryptionPermit({
-    contractAddresses: [contract],
+    contractAddresses: contracts,
     startTimestamp: Math.floor(Date.now() / 1000) - 60,
     durationSeconds: 24 * 60 * 60,
     signerAddress: wallet.account.address,
     signer: wallet,
     transportKeyPair,
   });
-  const values = await zama.decryptValues({ encryptedValues: wanted, contractAddress: contract, transportKeyPair, signedPermit });
-  wanted.forEach((h, i) => {
+  const values = await zama.decryptValuesFromPairs({
+    pairs: wanted.map((i) => ({ encryptedValue: i.handle, contractAddress: i.contract })),
+    transportKeyPair,
+    signedPermit,
+  });
+  wanted.forEach((item, i) => {
     const v = values[i]?.value;
-    if (typeof v === 'boolean') out.set(h, v);
-    else if (typeof v === 'bigint') out.set(h, v);
-    else if (typeof v === 'number') out.set(h, BigInt(v));
+    if (typeof v === 'boolean') out.set(item.handle, v);
+    else if (typeof v === 'bigint') out.set(item.handle, v);
+    else if (typeof v === 'number') out.set(item.handle, BigInt(v));
   });
   return out;
 }

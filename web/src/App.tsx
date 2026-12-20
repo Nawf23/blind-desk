@@ -86,8 +86,8 @@ export default function App() {
         <section className="hero">
           <h1>The prop firm that can't see your trades.</h1>
           <p>
-            Take a funded-trader challenge on BNB Chain. Your positions, balance and profit are encrypted with Zama. The
-            firm's contract still checks your rules, and learns one thing: pass or fail.
+            Take a funded-trader challenge on BNB Chain. Your positions, balance, profit and payout are encrypted with Zama.
+            The firm's contract still checks your rules and pays you, and learns one thing: pass or fail.
           </p>
         </section>
 

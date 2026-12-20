@@ -519,6 +519,13 @@ h3 {
   margin-top: 1.25rem;
 }
 
+.ticket__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 1.25rem;
+}
+
 .sim {
   margin-top: 1.25rem;
 }
