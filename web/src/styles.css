@@ -33,6 +33,37 @@
   box-sizing: border-box;
 }
 
+button,
+a,
+input {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+.skip {
+  position: absolute;
+  left: 1rem;
+  top: -4rem;
+  z-index: 20;
+  padding: 0.7rem 1rem;
+  background: var(--ink);
+  color: var(--sheet);
+  font-weight: 700;
+}
+
+.skip:focus {
+  top: 1rem;
+}
+
+#trade:focus {
+  outline: none;
+}
+
 body {
   margin: 0;
 }
@@ -86,6 +117,7 @@ h3 {
 
 .desk-switch button,
 .side button {
+  min-height: 44px;
   font: inherit;
   font-size: var(--step--1);
   font-weight: 600;
@@ -103,6 +135,7 @@ h3 {
 }
 
 .wallet {
+  min-height: 44px;
   font: inherit;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
@@ -127,6 +160,9 @@ h3 {
 
 .picker__box {
   width: min(26rem, 100%);
+  max-height: min(36rem, calc(100dvh - 2rem));
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background: var(--sheet);
   border-top: 4px solid var(--ink);
   padding: 1.4rem 1.5rem 1.5rem;
@@ -151,6 +187,7 @@ h3 {
 }
 
 .picker__option {
+  min-height: 48px;
   display: flex;
   align-items: center;
   gap: 0.75rem;
@@ -171,6 +208,7 @@ h3 {
 
 /* Buttons */
 .btn {
+  min-height: 44px;
   font: inherit;
   font-weight: 700;
   font-size: var(--step-0);
@@ -466,7 +504,7 @@ h3 {
   display: block;
   font-weight: 400;
   color: var(--ink-soft);
-  font-size: 0.78rem;
+  font-size: 0.8125rem;
 }
 
 .state--Passed {
@@ -661,6 +699,8 @@ h3 {
 }
 
 .foot a {
+  display: inline-block;
+  padding: 0.7rem 0;
   margin-right: 1.25rem;
 }
 
@@ -702,14 +742,42 @@ h3 {
     flex-wrap: wrap;
   }
 
+  .masthead {
+    row-gap: 0.75rem;
+  }
+
   .wordmark {
+    order: 1;
+  }
+
+  .connect,
+  .wallet {
+    order: 2;
+  }
+
+  .desk-switch {
+    order: 3;
     width: 100%;
+  }
+
+  .desk-switch button {
+    flex: 1;
+  }
+
+  .hero {
+    padding: 2rem 0 1.5rem;
+  }
+
+  .notice {
+    font-size: var(--step--1);
   }
 
   .how ol {
     grid-template-columns: 1fr;
   }
+}
 
+@media (max-width: 340px) {
   .rules {
     grid-template-columns: 1fr;
   }

@@ -4,7 +4,7 @@ import type { Address, Hash, Hex, WalletClient } from 'viem';
 import { blindDeskAbi, mockOracleAbi, priceOracleAbi } from '../abi';
 import type { DeskConfig } from '../config';
 import { ensureWalletReady, publicClient, waitFor } from './chain';
-import { decryptPrivate, decryptPublicWithProof, encryptOrder } from './zama';
+import { decryptPrivate, decryptPublicWithProof, encryptOrder } from './zamaLazy';
 
 export const STATUS = ['None', 'Active', 'Passed', 'Failed'] as const;
 export type Status = (typeof STATUS)[number];
@@ -97,8 +97,18 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     setActivity([]);
     setError(null);
     refresh().catch((e) => setError(readable(e)));
-    const id = setInterval(() => refresh().catch(() => {}), 20_000);
-    return () => clearInterval(id);
+    // Poll for price/status changes, but not while the tab is in the background (saves phone battery).
+    const id = setInterval(() => {
+      if (document.visibilityState === 'visible') refresh().catch(() => {});
+    }, 20_000);
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') refresh().catch(() => {});
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
   }, [refresh]);
 
   /** Runs one user action with a busy label and readable errors. */

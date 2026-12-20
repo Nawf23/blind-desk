@@ -12,11 +12,12 @@ import {
   Progress,
   RuleCheck,
   TwoViews,
+  WalletPicker,
 } from './components';
 import { DESKS, type DeskId } from './config';
 import { type WalletOption, connectWallet, discoverWallets } from './lib/chain';
 import { readable, useDesk } from './lib/useDesk';
-import { getZama } from './lib/zama';
+import { warmZama } from './lib/zamaLazy';
 
 export default function App() {
   const [deskId, setDeskId] = useState<DeskId>(() => (new URLSearchParams(location.search).get('desk') === 'demo' ? 'demo' : 'live'));
@@ -30,9 +31,9 @@ export default function App() {
   const cfg = DESKS[deskId];
   const d = useDesk(cfg, wallet);
 
-  // Start Zama's encryption engine and key download as soon as the page opens.
+  // Start Zama's encryption engine and key download once the page has drawn.
   useEffect(() => {
-    getZama()
+    warmZama()
       .then(() => setZamaState('ready'))
       .catch(() => setZamaState('failed'));
   }, []);
@@ -69,30 +70,17 @@ export default function App() {
 
   return (
     <div className="page">
+      <a className="skip" href="#trade">
+        Skip to trading
+      </a>
       <Header deskId={deskId} onDesk={setDeskId} address={d.me} walletName={walletName} onConnect={onConnect} connecting={connecting} />
-      {walletChoices && (
-        <div className="picker" role="dialog" aria-modal="true" aria-labelledby="picker-h">
-          <div className="picker__box">
-            <h2 id="picker-h">Choose a wallet</h2>
-            <p>Use the wallet that holds your BNB Smart Chain testnet account. Some wallets don't support testnets.</p>
-            <ul>
-              {walletChoices.map((w) => (
-                <li key={w.id}>
-                  <button className="picker__option" onClick={() => useWallet(w)}>
-                    {w.icon && <img src={w.icon} alt="" width={28} height={28} />}
-                    <span>{w.name}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-            <button className="btn btn--line" onClick={() => setWalletChoices(null)}>
-              Cancel
-            </button>
-          </div>
-        </div>
-      )}
+      {walletChoices && <WalletPicker options={walletChoices} onPick={useWallet} onClose={() => setWalletChoices(null)} />}
       <DemoNotice cfg={cfg} />
-      {connectError && <p className="notice notice--bad">{connectError}</p>}
+      {connectError && (
+        <p className="notice notice--bad" role="alert">
+          {connectError}
+        </p>
+      )}
 
       <main>
         <section className="hero">
@@ -107,7 +95,7 @@ export default function App() {
 
         <Progress d={d} />
 
-        <div className="desk">
+        <div className="desk" id="trade" tabIndex={-1}>
           <AccountTicket d={d} cfg={cfg} />
           <div className="desk__right">
             <OrderTicket d={d} />

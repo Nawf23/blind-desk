@@ -1,6 +1,7 @@
-import { useState } from 'react';
+import { type FormEvent, useEffect, useRef, useState } from 'react';
 
 import { DESKS, type DeskConfig, type DeskId, EXPLORER, GITHUB } from './config';
+import type { WalletOption } from './lib/chain';
 import { formatPrice, formatUsd, shortAddress, timeAgo, toUsdUnits } from './lib/format';
 import { OUTCOME, type useDesk } from './lib/useDesk';
 
@@ -15,7 +16,7 @@ function Figure({ value, width, revealed, lift }: { value?: string; width: strin
   return revealed && value !== undefined ? (
     <span className={`figure${lift ? ' figure--lift' : ''}`}>{value}</span>
   ) : (
-    <Sealed width={width} />
+    <Sealed width={width} label="Hidden until you reveal it" />
   );
 }
 
@@ -32,12 +33,11 @@ export function Header(props: {
       <a className="wordmark" href="/">
         Blind Desk
       </a>
-      <div className="desk-switch" role="radiogroup" aria-label="Choose a desk">
+      <div className="desk-switch" role="group" aria-label="Choose a desk">
         {(Object.keys(DESKS) as DeskId[]).map((id) => (
           <button
             key={id}
-            role="radio"
-            aria-checked={props.deskId === id}
+            aria-pressed={props.deskId === id}
             className={props.deskId === id ? 'is-on' : ''}
             onClick={() => props.onDesk(id)}
           >
@@ -51,7 +51,7 @@ export function Header(props: {
           {shortAddress(props.address)}
         </button>
       ) : (
-        <button className="btn btn--ink" onClick={props.onConnect} disabled={props.connecting}>
+        <button className="btn btn--ink connect" onClick={props.onConnect} disabled={props.connecting}>
           {props.connecting ? 'Connecting…' : 'Connect wallet'}
         </button>
       )}
@@ -125,7 +125,7 @@ export function TwoViews({ d }: { d: Desk }) {
             <div key={row.label}>
               <dt>{row.label}</dt>
               <dd>
-                <Sealed width={row.width} />
+                <Sealed width={row.width} label="Hidden from the firm" />
               </dd>
             </div>
           ))}
@@ -242,6 +242,11 @@ export function OrderTicket({ d }: { d: Desk }) {
   const cap = d.tier?.maxPositionSize;
   const valid = units !== null && units > 0n;
 
+  function submit(e: FormEvent) {
+    e.preventDefault();
+    if (active && valid && units && d.busy === null) d.actions.placeOrder(side === 'long', units, 'order');
+  }
+
   return (
     <section className="ticket ticket--order" aria-labelledby="order-h">
       <h2 id="order-h">Sealed order</h2>
@@ -249,26 +254,32 @@ export function OrderTicket({ d }: { d: Desk }) {
         Direction and size are encrypted on your device before they leave it. The chain only records that you updated
         your position.
       </p>
-      <div className="side" role="radiogroup" aria-label="Direction">
-        <button role="radio" aria-checked={side === 'long'} className={side === 'long' ? 'is-on' : ''} onClick={() => setSide('long')}>
+      <div className="side" role="group" aria-label="Direction">
+        <button type="button" aria-pressed={side === 'long'} className={side === 'long' ? 'is-on' : ''} onClick={() => setSide('long')}>
           Long
         </button>
-        <button role="radio" aria-checked={side === 'short'} className={side === 'short' ? 'is-on' : ''} onClick={() => setSide('short')}>
+        <button type="button" aria-pressed={side === 'short'} className={side === 'short' ? 'is-on' : ''} onClick={() => setSide('short')}>
           Short
         </button>
       </div>
-      <label className="field">
-        <span>Size in USD</span>
-        <input inputMode="decimal" value={size} onChange={(e) => setSize(e.target.value)} aria-invalid={!valid} />
-        {cap !== undefined && <small>Orders above {formatUsd(cap, 0)} are capped privately.</small>}
-      </label>
-      <button
-        className="btn btn--seal btn--wide"
-        disabled={!active || !valid || d.busy !== null}
-        onClick={() => units && d.actions.placeOrder(side === 'long', units, 'order')}
-      >
-        Seal and send order
-      </button>
+      <form onSubmit={submit}>
+        <label className="field">
+          <span>Size in USD</span>
+          <input
+            inputMode="decimal"
+            enterKeyHint="send"
+            autoComplete="off"
+            value={size}
+            onChange={(e) => setSize(e.target.value)}
+            aria-invalid={!valid}
+            aria-describedby="size-hint"
+          />
+          {cap !== undefined && <small id="size-hint">Orders above {formatUsd(cap, 0)} are capped privately.</small>}
+        </label>
+        <button type="submit" className="btn btn--seal btn--wide" disabled={!active || !valid || d.busy !== null}>
+          Seal and send order
+        </button>
+      </form>
       <div className="order__minor">
         <button className="btn btn--line" disabled={!active || d.busy !== null} onClick={() => d.actions.placeOrder(true, 0n, 'order')}>
           Close position
@@ -276,7 +287,6 @@ export function OrderTicket({ d }: { d: Desk }) {
         <button
           className="btn btn--line"
           disabled={!active || d.busy !== null}
-          title="Keeps your current position and sends an update that looks exactly like a real one"
           onClick={() => d.actions.placeOrder(Math.random() < 0.5, 0n, 'decoy')}
         >
           Send a decoy
@@ -311,7 +321,7 @@ export function RuleCheck({ d }: { d: Desk }) {
 export function Progress({ d }: { d: Desk }) {
   if (!d.busy && !d.error) return null;
   return (
-    <div className={`progress ${d.error ? 'progress--bad' : ''}`} role="status" aria-live="polite">
+    <div className={`progress ${d.error ? 'progress--bad' : ''}`} role={d.error ? 'alert' : 'status'} aria-live={d.error ? 'assertive' : 'polite'}>
       {d.busy ? <span className="progress__dot" aria-hidden="true" /> : null}
       <span>{d.busy ?? d.error}</span>
     </div>
@@ -385,5 +395,66 @@ export function Footer({ cfg }: { cfg: DeskConfig }) {
         </a>
       </p>
     </footer>
+  );
+}
+
+/** Wallet chooser: keyboard and screen-reader friendly, scrolls when many wallets are installed. */
+export function WalletPicker({
+  options,
+  onPick,
+  onClose,
+}: {
+  options: WalletOption[];
+  onPick: (w: WalletOption) => void;
+  onClose: () => void;
+}) {
+  const box = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const opener = document.activeElement as HTMLElement | null;
+    box.current?.querySelector<HTMLButtonElement>('button')?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') onClose();
+      if (e.key !== 'Tab' || !box.current) return;
+      const items = [...box.current.querySelectorAll<HTMLElement>('button')];
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && document.activeElement === first) {
+        e.preventDefault();
+        last?.focus();
+      } else if (!e.shiftKey && document.activeElement === last) {
+        e.preventDefault();
+        first?.focus();
+      }
+    };
+    document.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.removeEventListener('keydown', onKey);
+      document.body.style.overflow = '';
+      opener?.focus();
+    };
+  }, [onClose]);
+
+  return (
+    <div className="picker" onClick={(e) => e.target === e.currentTarget && onClose()}>
+      <div className="picker__box" role="dialog" aria-modal="true" aria-labelledby="picker-h" ref={box}>
+        <h2 id="picker-h">Choose a wallet</h2>
+        <p>Use the wallet that holds your BNB Smart Chain testnet account. Some wallets don't support testnets.</p>
+        <ul>
+          {options.map((w) => (
+            <li key={w.id}>
+              <button className="picker__option" onClick={() => onPick(w)}>
+                {w.icon && <img src={w.icon} alt="" width={28} height={28} />}
+                <span>{w.name}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+        <button className="btn btn--line" onClick={onClose}>
+          Cancel
+        </button>
+      </div>
+    </div>
   );
 }
