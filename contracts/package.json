@@ -36,6 +36,7 @@
     "deploy:localhost": "hardhat ignition deploy --network localhost ignition/modules/FHECounter.ts",
     "deploy:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/FHECounter.ts",
     "deploy:desk:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskDemo.ts",
+    "smoke:desk:bscTestnet": "hardhat run --network bscTestnet scripts/smoke-desk.ts",
     "deploy:sepolia": "hardhat ignition deploy --network sepolia ignition/modules/FHECounter.ts",
     "lint": "npm run lint:ts && npm run prettier:check",
     "lint:ts": "eslint .",
