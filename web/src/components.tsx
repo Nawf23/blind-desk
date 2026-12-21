@@ -114,7 +114,7 @@ export function TwoViews({ d }: { d: Desk }) {
   if (example || status === 'Passed') {
     rows.push({
       label: 'Payout',
-      you: example ? '$900.00' : r?.payout !== undefined ? formatUsd(r.payout) : undefined,
+      you: example ? '$800.00' : r?.payout !== undefined ? formatUsd(r.payout) : undefined,
       width: '8ch',
     });
   }
@@ -198,7 +198,7 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
   // A wallet that never claimed test dollars can't pay the fee; opening first would start it at $0.
   // A revealed balance that covers the fee (e.g. test dollars received by transfer) also counts.
   const coversFee = d.revealed?.walletBalance !== undefined && t !== null && d.revealed.walletBalance >= t.fee;
-  const neverClaimed = !!d.me && d.tokenView !== null && d.tokenView.lastFaucetAt === 0n && !coversFee;
+  const neverClaimed = !!d.me && !!t && t.fee > 0n && d.tokenView !== null && d.tokenView.lastFaucetAt === 0n && !coversFee;
   const priceStale =
     d.price !== null && d.maxPriceAge !== null && d.price.publishTime + d.maxPriceAge < BigInt(Math.floor(Date.now() / 1000));
   return (
@@ -224,12 +224,12 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
         </div>
         <div>
           <dt>Fee</dt>
-          <dd>{t ? formatUsd(t.fee, 0) : '…'}</dd>
+          <dd>{t ? (t.fee === 0n ? 'Free' : formatUsd(t.fee, 0)) : '…'}</dd>
         </div>
         <div>
           <dt>If you pass</dt>
           <dd>
-            Fee back + 80% of profit
+            {t && t.fee > 0n ? 'Fee back + 80% of profit' : '80% of profit'}
             {t && <small>profit counted up to {formatUsd(t.profitTarget * 5n, 0)}</small>}
           </dd>
         </div>
@@ -327,9 +327,11 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
       )}
       {d.me && a?.status !== 'Active' && (
         <p className="hint">
-          {neverClaimed
-            ? 'Start by getting test dollars: the challenge fee is paid from them, privately. Already have some? Reveal your balance above.'
-            : "The fee is paid privately from your test dollars. If it can't be paid, the challenge still opens but can't trade, and nobody can tell from the chain."}
+          {t && t.fee === 0n
+            ? 'Free to try: no fee and no token approval. If you pass, your payout arrives as private test dollars.'
+            : neverClaimed
+              ? 'Start by getting test dollars: the challenge fee is paid from them, privately. Already have some? Reveal your balance above.'
+              : "The fee is paid privately from your test dollars. If it can't be paid, the challenge still opens but can't trade, and nobody can tell from the chain."}
         </p>
       )}
       {cfg.simulatedPrice && d.me && (
@@ -516,8 +518,8 @@ export function HowItWorks() {
         <li>
           <h3>You trade sealed</h3>
           <p>
-            You pay the fee in confidential dollars, then every order is encrypted in your browser with Zama FHE. Profit
-            and loss are computed without decrypting anything.
+            Every order is encrypted in your browser with Zama FHE, and profit and loss are computed without decrypting
+            anything. A firm can also charge its fee in confidential dollars; this demo's challenge is free.
           </p>
         </li>
         <li>
@@ -527,8 +529,8 @@ export function HowItWorks() {
         <li>
           <h3>The result is proven, the payout private</h3>
           <p>
-            Zama's network decrypts that number with a proof the contract checks. If you passed, your fee and 80% of the
-            profit are sent to you as an encrypted amount.
+            Zama's network decrypts that number with a proof the contract checks. If you passed, 80% of the profit (plus
+            any fee back) is sent to you as an encrypted amount.
           </p>
         </li>
       </ol>

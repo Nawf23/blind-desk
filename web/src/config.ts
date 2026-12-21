@@ -13,6 +13,12 @@ export type DeskConfig = {
 };
 
 // v3 deployment (after the independent review), from contracts/ignition/deployments/chain-97.
+/**
+ * Tier the website opens. Tier 1 is free, so trying Blind Desk never asks for a token approval.
+ * Tier 0 (a $100 fee paid privately in test dollars) is also live on both desks; see the README.
+ */
+export const TIER_ID = 1;
+
 export const TOKEN: Address = '0x652B9fE85D88d4634a6e16F616Cb1347144F6dd5';
 
 export const DESKS: Record<DeskId, DeskConfig> = {

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Address, Hash, Hex, WalletClient } from 'viem';
 
 import { blindDeskAbi, mockOracleAbi, priceOracleAbi, tokenAbi } from '../abi';
-import { type DeskConfig, TOKEN } from '../config';
+import { type DeskConfig, TIER_ID, TOKEN } from '../config';
 import { ensureWalletReady, publicClient, waitFor } from './chain';
 import { decryptPrivate, decryptPublicWithProof, encryptOrder } from './zamaLazy';
 
@@ -102,7 +102,7 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     setPrice({ price: p, publishTime });
     setMaxPriceAge(age);
 
-    let tierId = 0;
+    let tierId = TIER_ID;
     if (me) {
       const [a, h, [isOperator, lastFaucetAt, bnb]] = await Promise.all([
         publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getAccount', args: [me] }),
@@ -124,7 +124,8 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
         checkPending: a[6],
       };
       setAccount(view);
-      tierId = view.status === 'None' ? 0 : view.tierId;
+      // A running challenge keeps its own tier's rules; otherwise show the tier the site opens.
+      tierId = view.status === 'Active' ? view.tierId : TIER_ID;
       setHandles(h);
       setTokenView({ isOperator, lastFaucetAt });
       setGasBalance(bnb);
@@ -239,7 +240,7 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
       const until = Math.floor(Date.now() / 1000) + 30 * 24 * 3600;
       await write('setOperator', [cfg.desk, until], 'Desk allowed to collect the fee', TOKEN, tokenAbi);
     }
-    await write('openChallenge', [0], 'Challenge opened, fee paid privately');
+    await write('openChallenge', [TIER_ID], tier && tier.fee > 0n ? 'Challenge opened, fee paid privately' : 'Challenge opened');
     setLastOutcome(null);
     setRevealed(null);
   });

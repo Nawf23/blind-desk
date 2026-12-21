@@ -41,6 +41,7 @@
     "verify:v3:bscTestnet": "hardhat verify --network bscTestnet 0x5b2aCaA1AC4d6e78a7EEeE238663661aa0E34F73 0x5f3d0797440606D2a24781d7d4647551eC2C7C16 0x652B9fE85D88d4634a6e16F616Cb1347144F6dd5 8000 600 3600; hardhat verify --network bscTestnet 0x7F4bDD6c3D4c913f4b058f75f72b4280BDE121A1 0x3aB586dDD456A2f10A818BA342aeCE1dAd98E273 0x652B9fE85D88d4634a6e16F616Cb1347144F6dd5 8000 10800 3600; hardhat verify --network bscTestnet 0x652B9fE85D88d4634a6e16F616Cb1347144F6dd5 1000000000000; hardhat verify --network bscTestnet 0x3aB586dDD456A2f10A818BA342aeCE1dAd98E273 0x5741306c21795FdCBb9b265Ea0255F499DFe515C; hardhat verify --network bscTestnet 0x5f3d0797440606D2a24781d7d4647551eC2C7C16 10000000000000",
     "nonce:bscTestnet": "hardhat run --network bscTestnet scripts/nonce.ts",
     "fund:vaults:bscTestnet": "hardhat run --network bscTestnet scripts/fund-vaults.ts",
+    "add:free-tier:bscTestnet": "hardhat run --network bscTestnet scripts/add-free-tier.ts",
     "deploy:live:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskLive.ts",
     "check:chainlink:bscTestnet": "hardhat run --network bscTestnet scripts/check-chainlink.ts",
     "smoke:desk:bscTestnet": "hardhat run --network bscTestnet scripts/smoke-desk.ts",
