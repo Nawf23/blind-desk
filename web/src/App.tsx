@@ -91,7 +91,7 @@ export default function App() {
       </a>
       <Header deskId={deskId} onDesk={setDeskId} address={d.me} walletName={walletName} onConnect={onConnect} connecting={connecting} />
       {walletChoices && <WalletPicker options={walletChoices} onPick={useWallet} onClose={() => setWalletChoices(null)} />}
-      <DemoNotice cfg={cfg} />
+      <DemoNotice cfg={cfg} onDemo={() => setDeskId('demo')} />
       {connectError && (
         <p className="notice notice--bad" role="alert">
           {connectError}

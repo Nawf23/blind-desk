@@ -834,3 +834,19 @@ h3 {
   margin: 0;
   font-size: var(--step--1);
 }
+
+.linklike {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  color: var(--seal);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+
+.linklike:disabled {
+  color: var(--ink-soft);
+  cursor: default;
+}

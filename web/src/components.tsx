@@ -65,8 +65,19 @@ export function Header(props: {
   );
 }
 
-export function DemoNotice({ cfg }: { cfg: DeskConfig }) {
-  if (!cfg.simulatedPrice) return null;
+export function DemoNotice({ cfg, onDemo }: { cfg: DeskConfig; onDemo?: () => void }) {
+  if (!cfg.simulatedPrice) {
+    return (
+      <p className="notice">
+        You're on the live desk: BTC is priced by Chainlink's BNB testnet feed, so passing takes a real market move.
+        To see a pass or a breach in a couple of minutes,{' '}
+        <button type="button" className="linklike" onClick={onDemo}>
+          switch to the demo desk
+        </button>
+        .
+      </p>
+    );
+  }
   return (
     <p className="notice">
       You're on the demo desk. Its BTC price is simulated so you can see a pass or a breach in seconds, and it's
@@ -242,7 +253,15 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
               ) : (
                 <Sealed width="7ch" label="Hidden until you reveal it" />
               )}
-              <small>encrypted balance</small>
+              {d.revealed?.walletBalance === undefined && (!a || a.status !== 'Active') ? (
+                <small>
+                  <button type="button" className="linklike" onClick={d.actions.reveal} disabled={d.busy !== null}>
+                    Reveal balance
+                  </button>
+                </small>
+              ) : (
+                <small>encrypted balance</small>
+              )}
             </dd>
           </div>
         )}
