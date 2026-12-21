@@ -65,6 +65,24 @@ export async function encryptOrder(contract: Address, user: Address, isLong: boo
 const ZERO = /^0x0+$/;
 
 /**
+ * Zama's network can take a few seconds to see a value that was just written on-chain, and testnet
+ * requests sometimes time out. Retry a few times with a growing pause before giving up.
+ */
+async function withRetry<T>(fn: () => Promise<T>, tries = 5, firstPauseMs = 2000): Promise<T> {
+  let last: unknown;
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await fn();
+    } catch (err) {
+      last = err;
+      if (/User rejected|denied/i.test(String((err as Error)?.message ?? err))) throw err;
+      await new Promise((r) => setTimeout(r, firstPauseMs * (i + 1)));
+    }
+  }
+  throw last;
+}
+
+/**
  * Decrypts private values from one or more contracts with a single wallet signature.
  * Uninitialised handles are skipped.
  */
@@ -88,11 +106,13 @@ export async function decryptPrivate(
     signer: wallet,
     transportKeyPair,
   });
-  const values = await zama.decryptValuesFromPairs({
-    pairs: wanted.map((i) => ({ encryptedValue: i.handle, contractAddress: i.contract })),
-    transportKeyPair,
-    signedPermit,
-  });
+  const values = await withRetry(() =>
+    zama.decryptValuesFromPairs({
+      pairs: wanted.map((i) => ({ encryptedValue: i.handle, contractAddress: i.contract })),
+      transportKeyPair,
+      signedPermit,
+    }),
+  );
   wanted.forEach((item, i) => {
     const v = values[i]?.value;
     if (typeof v === 'boolean') out.set(item.handle, v);
@@ -105,7 +125,7 @@ export async function decryptPrivate(
 /** Asks the Zama network to decrypt a value the contract made public, with a proof the contract verifies. */
 export async function decryptPublicWithProof(handle: Hex) {
   const zama = await getZama();
-  const res = await zama.decryptPublicValuesWithSignatures({ encryptedValues: [handle] });
+  const res = await withRetry(() => zama.decryptPublicValuesWithSignatures({ encryptedValues: [handle] }));
   return {
     value: Number(res.clearValues[0]?.value),
     abiEncodedCleartexts: res.checkSignaturesArgs.abiEncodedCleartexts as Hex,

@@ -34,14 +34,13 @@ void describe('BlindDesk', async function () {
 
   async function deploy(fee = FEE) {
     const oracle = await viem.deployContract('MockPriceOracle', [BTC]);
-    const token = await viem.deployContract('TestConfidentialDollar', [0n]);
+    const token = await viem.deployContract('TestConfidentialDollar', [usd(1_000_000)]);
     const desk = await viem.deployContract('BlindDesk', [oracle.address, token.address, Number(SHARE_BPS), 300n, 3600n]);
     await desk.write.createTier([START, TARGET, MAX_LOSS, MAX_POSITION, fee]);
 
-    // The firm funds the payout vault with 1,000 test dollars (an encrypted transfer).
-    await token.write.faucet();
+    // The firm funds the payout vault with 10,000 test dollars (an encrypted transfer).
     const funding = await fhevm.helpers.encryptUint64({
-      value: usd(1_000),
+      value: usd(10_000),
       contractAddress: token.address,
       userAddress: firm.account.address,
     });
@@ -66,7 +65,7 @@ void describe('BlindDesk', async function () {
     await d.write.openChallenge([0]);
   }
 
-  async function setPosition(desk: Desk, isLong: boolean, sizeUsd: number, keep = false) {
+  async function setPosition(desk: Desk, isLong: boolean, sizeUsd: number, keep = false, wallet = trader) {
     const input = await fhevm.client.encryptValues({
       values: [
         { type: 'ebool', value: isLong },
@@ -74,10 +73,10 @@ void describe('BlindDesk', async function () {
         { type: 'ebool', value: keep },
       ],
       contractAddress: desk.address,
-      userAddress: trader.account.address,
+      userAddress: wallet.account.address,
     });
     const [isLongHandle, sizeHandle, keepHandle] = input.encryptedValues;
-    const d = await as(desk, 'BlindDesk');
+    const d = await as(desk, 'BlindDesk', wallet);
     await d.write.setPosition([isLongHandle, sizeHandle, keepHandle, input.inputProof]);
   }
 
@@ -90,26 +89,36 @@ void describe('BlindDesk', async function () {
     });
   }
 
-  async function checkAndSettle(desk: Desk, requester = trader) {
+  async function checkAndSettle(desk: Desk, requester = trader, subject = trader) {
     const d = await viem.getContractAt('BlindDesk', desk.address, { client: { wallet: requester } });
-    await d.write.requestCheck([trader.account.address]);
-    const [, , , , pendingOutcome] = await desk.read.getEncryptedState([trader.account.address]);
+    await d.write.requestCheck([subject.account.address]);
+    const [, , , , pendingOutcome] = await desk.read.getEncryptedState([subject.account.address]);
     const { clearValue, checkSignaturesArgs } = await fhevm.helpers.decryptPublicUint8WithSignatures({
       euint8: pendingOutcome,
     });
     await desk.write.settleCheck([
-      trader.account.address,
+      subject.account.address,
       checkSignaturesArgs.abiEncodedCleartexts,
       checkSignaturesArgs.decryptionProof,
     ]);
-    const [status] = await desk.read.getAccount([trader.account.address]);
+    const [status] = await desk.read.getAccount([subject.account.address]);
     return { outcome: clearValue, status };
   }
 
-  async function markAndReadEquity(desk: Desk) {
-    await (await as(desk, 'BlindDesk')).write.markEquity();
-    const [, , , lastEquity] = await desk.read.getEncryptedState([trader.account.address]);
-    return await decrypt64(desk.address, lastEquity);
+  async function markAndReadEquity(desk: Desk, wallet = trader) {
+    await (await as(desk, 'BlindDesk', wallet)).write.markEquity();
+    const [, , , lastEquity] = await desk.read.getEncryptedState([wallet.account.address]);
+    return await decrypt64(desk.address, lastEquity, wallet);
+  }
+
+  async function decryptFunded(desk: Desk, wallet = trader) {
+    const handle = await desk.read.getFunded([wallet.account.address]);
+    return await fhevm.helpers.decryptBool({
+      ebool: handle,
+      contractAddress: desk.address,
+      userAddress: wallet.account.address,
+      options: await permit(),
+    });
   }
 
   void it('opening a challenge pulls the fee privately and starts an encrypted balance', async function () {
@@ -123,20 +132,41 @@ void describe('BlindDesk', async function () {
 
     const [cash] = await deployed.desk.read.getEncryptedState([trader.account.address]);
     assert.equal(await decrypt64(deployed.desk.address, cash), START);
+    assert.equal(await decryptFunded(deployed.desk), true);
 
     // 1,000 from the faucet minus the 100 fee.
     const wallet = await deployed.token.read.confidentialBalanceOf([trader.account.address]);
     assert.equal(await decrypt64(deployed.token.address, wallet), usd(900));
   });
 
-  void it('a trader who cannot pay the fee starts at $0 and can never pass, without anyone seeing why', async function () {
+  void it('a trader who cannot pay the fee cannot trade or pass, and looks like any idle account', async function () {
     const deployed = await deploy();
-    await open(deployed, broke, false); // no faucet: zero balance, transfer silently moves 0
+    const { desk, oracle } = deployed;
+    await open(deployed, broke, false); // no faucet: zero balance, the fee transfer silently moves 0
 
-    const [status] = await deployed.desk.read.getAccount([broke.account.address]);
+    const [status] = await desk.read.getAccount([broke.account.address]);
     assert.equal(status, STATUS.Active); // looks like any other challenge on-chain
-    const [cash] = await deployed.desk.read.getEncryptedState([broke.account.address]);
-    assert.equal(await decrypt64(deployed.desk.address, cash, broke), 0n);
+    assert.equal(await decryptFunded(desk, broke), false); // only the trader can read why
+
+    // Even a max-size long on a +20% move does nothing: the position stays at 0.
+    await setPosition(desk, true, 50_000, false, broke);
+    const [, , size] = await desk.read.getEncryptedState([broke.account.address]);
+    assert.equal(await decrypt64(desk.address, size, broke), 0n);
+    await oracle.write.setPrice([px(120_000)]);
+    assert.equal(await markAndReadEquity(desk, broke), START);
+
+    // An outsider's check reads "still active", the same as for a funded trader who hasn't traded.
+    const { outcome, status: after } = await checkAndSettle(desk, outsider, broke);
+    assert.equal(outcome, 0);
+    assert.equal(after, STATUS.Active);
+
+    // The trader can end it and start again once they have test dollars.
+    const d = await as(desk, 'BlindDesk', broke);
+    await d.write.endChallenge();
+    const [ended] = await desk.read.getAccount([broke.account.address]);
+    assert.equal(ended, STATUS.Failed);
+    await open(deployed, broke, true);
+    assert.equal(await decryptFunded(desk, broke), true);
   });
 
   void it('opening without letting the desk collect the fee is refused', async function () {
@@ -207,12 +237,12 @@ void describe('BlindDesk', async function () {
     assert.equal(status, STATUS.Active);
   });
 
-  void it('a decoy keeps the open position and changes nothing but the update count', async function () {
+  void it('a decoy keeps the same BTC position, so the result matches never having updated', async function () {
     const deployed = await deploy();
     const { desk, oracle } = deployed;
     await open(deployed);
 
-    await setPosition(desk, true, 20_000);
+    await setPosition(desk, true, 20_000); // long 20k at 100k = 0.2 BTC
     await oracle.write.setPrice([px(102_000)]); // +2% => +400
     await setPosition(desk, false, 0, true); // decoy: inputs ignored, position kept
 
@@ -221,12 +251,14 @@ void describe('BlindDesk', async function () {
       await fhevm.helpers.decryptBool({ ebool: isLong, contractAddress: desk.address, userAddress: trader.account.address, options: await permit() }),
       true,
     );
-    assert.equal(await decrypt64(desk.address, size), usd(20_000));
+    // Still 0.2 BTC, now worth 20,400.
+    assert.equal(await decrypt64(desk.address, size), usd(20_400));
 
-    // The kept position is marked to market at the decoy (102,000), so 102k -> 104k is +1.96%:
-    // 10,400 + 20,000 * 2,000 / 102,000 = 10,792.14 (to the cent, using the contract's ppm rounding).
+    // Without any update, 100k -> 104k on a 20k long is +800. With the decoy in between it is the same,
+    // up to ppm rounding (a few cents at most).
     await oracle.write.setPrice([px(104_000)]);
-    assert.equal(await markAndReadEquity(desk), usd(10_792.14));
+    const equity = await markAndReadEquity(desk);
+    assert.ok(equity <= usd(10_800) && usd(10_800) - equity < usd(0.05), `equity ${equity}`);
 
     const [, , , , updates] = await desk.read.getAccount([trader.account.address]);
     assert.equal(updates, 2n);
@@ -273,6 +305,46 @@ void describe('BlindDesk', async function () {
 
     const { outcome } = await checkAndSettle(deployed.desk, trader);
     assert.equal(outcome, 0);
+  });
+
+  void it("a trader's own checks never delay an outsider's check", async function () {
+    const deployed = await deploy();
+    await open(deployed);
+
+    await checkAndSettle(deployed.desk, trader); // the trader checks themselves while healthy
+    const { outcome } = await checkAndSettle(deployed.desk, outsider); // an outsider can still check right away
+    assert.equal(outcome, 0);
+  });
+
+  void it('caps the profit used for a payout at 5x the profit target', async function () {
+    const deployed = await deploy();
+    const { oracle, desk } = deployed;
+    await open(deployed);
+
+    await setPosition(desk, true, 50_000); // long 50k
+    await oracle.write.setPrice([px(120_000)]); // +20% => +10,000 profit
+    const { outcome } = await checkAndSettle(desk);
+    assert.equal(outcome, 1);
+
+    const payout = await desk.read.getPayout([trader.account.address]);
+    assert.equal(await decrypt64(desk.address, payout), usd(100 + 4_000)); // fee + 80% of the 5,000 cap
+  });
+
+  void it('the simulated price refuses zero, jumps over 20% and future timestamps', async function () {
+    const { oracle } = await deploy();
+    await assert.rejects(oracle.write.setPrice([0n]), /InvalidPrice/);
+    await assert.rejects(oracle.write.setPrice([px(125_000)]), /PriceStepTooLarge/);
+    const now = (await publicClient.getBlock()).timestamp;
+    await assert.rejects(oracle.write.setPriceAt([px(101_000), now + 3_600n]), /FuturePublishTime/);
+    await oracle.write.setPrice([px(120_000)]); // exactly 20% is allowed
+  });
+
+  void it('a trader can end their own challenge, but not while a check is pending', async function () {
+    const deployed = await deploy();
+    await open(deployed);
+    const d = await as(deployed.desk, 'BlindDesk');
+    await d.write.requestCheck([trader.account.address]);
+    await assert.rejects(d.write.endChallenge(), /CheckAlreadyPending/);
   });
 
   void it('rejects a forged outcome', async function () {

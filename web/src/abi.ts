@@ -141,6 +141,19 @@ export const blindDeskAbi = [
         "internalType": "address",
         "name": "trader",
         "type": "address"
+      }
+    ],
+    "name": "ChallengeEnded",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "trader",
+        "type": "address"
       },
       {
         "indexed": true,
@@ -419,6 +432,19 @@ export const blindDeskAbi = [
   },
   {
     "inputs": [],
+    "name": "PAYOUT_CAP_MULTIPLE",
+    "outputs": [
+      {
+        "internalType": "uint64",
+        "name": "",
+        "type": "uint64"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [],
     "name": "PPM",
     "outputs": [
       {
@@ -505,6 +531,13 @@ export const blindDeskAbi = [
         "type": "uint32"
       }
     ],
+    "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "endChallenge",
+    "outputs": [],
     "stateMutability": "nonpayable",
     "type": "function"
   },
@@ -603,6 +636,25 @@ export const blindDeskAbi = [
       {
         "internalType": "euint8",
         "name": "pendingOutcome",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "trader",
+        "type": "address"
+      }
+    ],
+    "name": "getFunded",
+    "outputs": [
+      {
+        "internalType": "ebool",
+        "name": "",
         "type": "bytes32"
       }
     ],
@@ -847,6 +899,34 @@ export const mockOracleAbi = [
     ],
     "stateMutability": "nonpayable",
     "type": "constructor"
+  },
+  {
+    "inputs": [],
+    "name": "FuturePublishTime",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "InvalidPrice",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "PriceStepTooLarge",
+    "type": "error"
+  },
+  {
+    "inputs": [],
+    "name": "MAX_STEP_BPS",
+    "outputs": [
+      {
+        "internalType": "uint64",
+        "name": "",
+        "type": "uint64"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
   },
   {
     "inputs": [],

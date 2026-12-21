@@ -814,3 +814,23 @@ h3 {
     transition: none;
   }
 }
+
+.rules small {
+  display: block;
+  font-weight: 400;
+  font-size: 0.8125rem;
+  color: var(--ink-soft);
+}
+
+.view__unfunded {
+  margin-top: 1rem;
+  padding: 0.75rem 1rem;
+  border-left: 4px solid var(--bad);
+  background: var(--paper);
+  max-width: 44ch;
+}
+
+.view__unfunded p {
+  margin: 0;
+  font-size: var(--step--1);
+}

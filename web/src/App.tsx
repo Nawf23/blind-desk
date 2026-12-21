@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { WalletClient } from 'viem';
+import type { EIP1193Provider, WalletClient } from 'viem';
 
 import {
   AccountTicket,
@@ -15,7 +15,7 @@ import {
   WalletPicker,
 } from './components';
 import { DESKS, type DeskId } from './config';
-import { type WalletOption, connectWallet, discoverWallets } from './lib/chain';
+import { type WalletOption, connectWallet, discoverWallets, walletFor, watchAccounts } from './lib/chain';
 import { readable, useDesk } from './lib/useDesk';
 import { warmZama } from './lib/zamaLazy';
 
@@ -27,6 +27,7 @@ export default function App() {
   const [zamaState, setZamaState] = useState<'loading' | 'ready' | 'failed'>('loading');
   const [walletChoices, setWalletChoices] = useState<WalletOption[] | null>(null);
   const [walletName, setWalletName] = useState<string | null>(null);
+  const [provider, setProvider] = useState<EIP1193Provider | null>(null);
 
   const cfg = DESKS[deskId];
   const d = useDesk(cfg, wallet);
@@ -37,6 +38,20 @@ export default function App() {
       .then(() => setZamaState('ready'))
       .catch(() => setZamaState('failed'));
   }, []);
+
+  // Follow account switches in the wallet, so the page never shows one account while signing with another.
+  useEffect(() => {
+    if (!provider) return;
+    return watchAccounts(provider, (next) => {
+      if (next) {
+        setWallet(walletFor(provider, next));
+      } else {
+        setWallet(null);
+        setWalletName(null);
+        setProvider(null);
+      }
+    });
+  }, [provider]);
 
   useEffect(() => {
     const url = new URL(location.href);
@@ -61,6 +76,7 @@ export default function App() {
     try {
       setWallet(await connectWallet(option.provider));
       setWalletName(option.name);
+      setProvider(option.provider);
     } catch (e) {
       setConnectError(`${option.name}: ${readable(e)}`);
     } finally {

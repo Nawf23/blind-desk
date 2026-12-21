@@ -37,6 +37,7 @@
     "deploy:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/FHECounter.ts",
     "deploy:desk:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskDemo.ts",
     "deploy:v2:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskV2.ts",
+    "deploy:v3:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskV3.ts",
     "nonce:bscTestnet": "hardhat run --network bscTestnet scripts/nonce.ts",
     "fund:vaults:bscTestnet": "hardhat run --network bscTestnet scripts/fund-vaults.ts",
     "deploy:live:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskLive.ts",

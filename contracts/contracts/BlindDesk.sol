@@ -24,7 +24,9 @@ import {IPriceOracle} from "./interfaces/IPriceOracle.sol";
 ///
 /// Money moves in a confidential dollar (ERC-7984): the challenge fee is pulled from the trader's encrypted
 /// balance, and a passing trader is paid the fee back plus a share of the profit as an encrypted amount.
-/// If the fee could not be paid, the challenge silently starts at $0 and can never pass.
+/// If the fee could not be paid, the challenge still opens and looks the same on-chain, but an encrypted
+/// `funded` flag stays false: it cannot open positions, so its rule checks read "still active" like any idle
+/// account, and it can never pass. The trader can end it and start again.
 ///
 /// What stays private: direction, size, balance, equity, profit and loss, fee payment success, payout amount.
 /// What is public: tier rules, the oracle price, when a position was updated, and each check's outcome.
@@ -67,6 +69,8 @@ contract BlindDesk is ZamaMultiChainConfig {
         euint64 pendingEquity; // equity at the pending check, used to size the payout
         euint64 payout; // encrypted payout sent on passing, readable only by the trader
         uint64 feePaidPublic; // the tier fee at opening (public, like the tier itself)
+        ebool funded; // whether the fee was paid; readable only by the trader
+        uint64 lastOutsiderCheckAt; // last check requested by someone other than the trader
     }
 
     // ---------------------------------------------------------------------
@@ -78,6 +82,8 @@ contract BlindDesk is ZamaMultiChainConfig {
     uint64 public constant MAX_MOVE_PPM = 10_000_000;
     /// @dev size * MAX_MOVE_PPM must fit in 64 bits: 1e12 * 1e7 = 1e19 < 1.8e19.
     uint64 public constant MAX_POSITION_CAP = 1_000_000_000_000; // 1,000,000 USD
+    /// @notice The profit used for a payout is capped at this many times the tier's profit target.
+    uint64 public constant PAYOUT_CAP_MULTIPLE = 5;
 
     uint8 public constant OUTCOME_ACTIVE = 0;
     uint8 public constant OUTCOME_PASSED = 1;
@@ -119,6 +125,7 @@ contract BlindDesk is ZamaMultiChainConfig {
     event EquityMarked(address indexed trader, uint64 price);
     event CheckRequested(address indexed trader, address indexed requester, bytes32 outcomeHandle, uint64 price);
     event CheckSettled(address indexed trader, uint8 outcome, Status status);
+    event ChallengeEnded(address indexed trader);
 
     error NotFirm();
     error InvalidTier();
@@ -174,7 +181,9 @@ contract BlindDesk is ZamaMultiChainConfig {
             maxLoss == 0 ||
             maxLoss >= startBalance ||
             maxPositionSize == 0 ||
-            maxPositionSize > MAX_POSITION_CAP
+            maxPositionSize > MAX_POSITION_CAP ||
+            uint256(startBalance) + profitTarget > type(uint64).max ||
+            uint256(profitTarget) * PAYOUT_CAP_MULTIPLE > type(uint64).max
         ) revert InvalidTierRules();
 
         tierId = uint32(_tiers.length);
@@ -209,22 +218,27 @@ contract BlindDesk is ZamaMultiChainConfig {
         acct.entryPrice = price;
         acct.positionUpdates = 0;
         acct.lastCheckAt = 0;
+        acct.lastOutsiderCheckAt = 0;
         acct.checkPending = false;
         acct.payout = euint64.wrap(0);
 
         // Pull the fee from the trader's confidential balance. A failed payment moves 0 without reverting,
-        // so whether it succeeded stays private; an unpaid challenge simply starts at $0 and can't pass.
-        euint64 startCash = FHE.asEuint64(tier.startBalance);
+        // so whether it succeeded stays private. It only sets the encrypted `funded` flag, which blocks trading
+        // and passing; the account otherwise looks and behaves like an idle one.
+        ebool funded = FHE.asEbool(true);
         if (tier.fee > 0) {
             if (!token.isOperator(msg.sender, address(this))) revert NotOperator();
             euint64 feeAmount = FHE.asEuint64(tier.fee);
             FHE.allowTransient(feeAmount, address(token));
             euint64 paid = token.confidentialTransferFrom(msg.sender, address(this), feeAmount);
-            startCash = FHE.select(FHE.eq(paid, tier.fee), startCash, FHE.asEuint64(0));
+            funded = FHE.eq(paid, tier.fee);
         }
         acct.feePaidPublic = tier.fee;
+        acct.funded = funded;
+        FHE.allowThis(funded);
+        FHE.allow(funded, msg.sender);
 
-        acct.cash = startCash;
+        acct.cash = FHE.asEuint64(tier.startBalance);
         acct.isLong = FHE.asEbool(true);
         acct.size = FHE.asEuint64(0);
         acct.lastEquity = acct.cash;
@@ -254,13 +268,14 @@ contract BlindDesk is ZamaMultiChainConfig {
         acct.cash = _equityAt(acct, price);
 
         // 2. Open the new one. Oversized requests are clamped to the tier cap, without revealing anything.
+        //    An unfunded account (fee not paid) can only hold a size of 0.
+        //    A decoy (keep) holds the same amount of BTC: its USD size moves with the price, exactly as if no
+        //    update had happened. Both paths always run, so real orders and decoys cost the same gas.
         ebool keep = FHE.fromExternal(keepInput, inputProof);
         ebool newIsLong = FHE.select(keep, acct.isLong, FHE.fromExternal(isLongInput, inputProof));
-        euint64 newSize = FHE.select(
-            keep,
-            acct.size,
-            FHE.min(FHE.fromExternal(sizeInput, inputProof), tier.maxPositionSize)
-        );
+        euint64 requested = FHE.min(FHE.fromExternal(sizeInput, inputProof), tier.maxPositionSize);
+        requested = FHE.select(acct.funded, requested, FHE.asEuint64(0));
+        euint64 newSize = FHE.select(keep, _heldSize(acct, price), requested);
 
         acct.isLong = newIsLong;
         acct.size = newSize;
@@ -270,6 +285,15 @@ contract BlindDesk is ZamaMultiChainConfig {
 
         _grantTrader(acct, msg.sender);
         emit PositionUpdated(msg.sender, price, acct.positionUpdates);
+    }
+
+    /// @notice End your own active challenge (for example to start again). It counts as failed.
+    function endChallenge() external {
+        Account storage acct = _accounts[msg.sender];
+        if (acct.status != Status.Active) revert ChallengeNotActive();
+        if (acct.checkPending) revert CheckAlreadyPending();
+        acct.status = Status.Failed;
+        emit ChallengeEnded(msg.sender);
     }
 
     /// @notice Recompute your equity at the current price so you can decrypt it in the app.
@@ -294,8 +318,12 @@ contract BlindDesk is ZamaMultiChainConfig {
         Account storage acct = _accounts[trader];
         if (acct.status != Status.Active) revert ChallengeNotActive();
         if (acct.checkPending) revert CheckAlreadyPending();
-        if (msg.sender != trader && acct.lastCheckAt != 0 && block.timestamp < acct.lastCheckAt + checkCooldown) {
-            revert CheckCooldown();
+        // Outsiders are rate-limited among themselves; the trader's own checks never delay them.
+        if (msg.sender != trader) {
+            if (acct.lastOutsiderCheckAt != 0 && block.timestamp < acct.lastOutsiderCheckAt + checkCooldown) {
+                revert CheckCooldown();
+            }
+            acct.lastOutsiderCheckAt = uint64(block.timestamp);
         }
 
         uint64 price = _freshPrice();
@@ -303,7 +331,7 @@ contract BlindDesk is ZamaMultiChainConfig {
 
         euint64 equity = _equityAt(acct, price);
         ebool breached = FHE.lt(equity, tier.startBalance - tier.maxLoss);
-        ebool passed = FHE.ge(equity, tier.startBalance + tier.profitTarget);
+        ebool passed = FHE.and(FHE.ge(equity, tier.startBalance + tier.profitTarget), acct.funded);
 
         euint8 outcome = FHE.select(
             breached,
@@ -394,6 +422,11 @@ contract BlindDesk is ZamaMultiChainConfig {
         return (acct.cash, acct.isLong, acct.size, acct.lastEquity, acct.pendingOutcome);
     }
 
+    /// @notice Encrypted flag: whether the challenge fee was paid. Only the trader can decrypt it.
+    function getFunded(address trader) external view returns (ebool) {
+        return _accounts[trader].funded;
+    }
+
     /// @notice Encrypted payout handle (zero until the trader passes). Only the trader can decrypt it.
     function getPayout(address trader) external view returns (euint64) {
         return _accounts[trader].payout;
@@ -432,11 +465,27 @@ contract BlindDesk is ZamaMultiChainConfig {
         return FHE.select(gains, ifGain, ifLoss);
     }
 
-    /// @dev Pays the fee back plus `payoutShareBps` of the profit, as an encrypted amount only the trader can read.
+    /// @dev USD size that keeps the same BTC amount as the open position, at the new price.
+    ///      Capped so later encrypted maths stays in 64 bits.
+    function _heldSize(Account storage acct, uint64 price) internal returns (euint64) {
+        uint64 entry = acct.entryPrice;
+        if (price == entry) return acct.size;
+        uint256 ratioPpm = (uint256(price) * PPM) / entry;
+        if (ratioPpm > MAX_MOVE_PPM + PPM) ratioPpm = MAX_MOVE_PPM + PPM;
+        // size <= MAX_POSITION_CAP (1e12) and ratio <= 1.1e7, so the product stays below 1.8e19.
+        euint64 held = FHE.div(FHE.mul(acct.size, uint64(ratioPpm)), PPM);
+        return FHE.min(held, MAX_POSITION_CAP);
+    }
+
+    /// @dev Pays the fee back plus `payoutShareBps` of the profit (capped at PAYOUT_CAP_MULTIPLE x the target),
+    ///      as an encrypted amount only the trader can read.
     ///      Passing means equity >= start + target, so the subtraction cannot underflow.
     function _payOut(Account storage acct, address trader) internal {
         Tier storage tier = _tiers[acct.tierId];
-        euint64 profit = FHE.sub(acct.pendingEquity, tier.startBalance);
+        euint64 profit = FHE.min(
+            FHE.sub(acct.pendingEquity, tier.startBalance),
+            tier.profitTarget * PAYOUT_CAP_MULTIPLE
+        );
         euint64 share = FHE.div(FHE.mul(profit, uint64(payoutShareBps)), 10_000);
         euint64 amount = FHE.add(share, acct.feePaidPublic);
 

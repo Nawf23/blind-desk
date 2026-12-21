@@ -55,7 +55,21 @@ export async function connectWallet(provider: EIP1193Provider): Promise<WalletCl
 
   await ensureBscTestnet(provider);
   activeProvider = provider;
+  return walletFor(provider, account);
+}
+
+export function walletFor(provider: EIP1193Provider, account: Address): WalletClient {
   return createWalletClient({ account, chain: bscTestnet, transport: custom(provider) });
+}
+
+/** Calls back when the user switches or disconnects accounts in their wallet. Returns an unsubscribe function. */
+export function watchAccounts(provider: EIP1193Provider, onChange: (account: Address | null) => void) {
+  const handler = (accounts: unknown) => {
+    const [next] = (accounts as Address[] | undefined) ?? [];
+    onChange(next ?? null);
+  };
+  provider.on?.('accountsChanged', handler as never);
+  return () => provider.removeListener?.('accountsChanged', handler as never);
 }
 
 /**

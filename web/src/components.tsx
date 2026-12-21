@@ -69,8 +69,9 @@ export function DemoNotice({ cfg }: { cfg: DeskConfig }) {
   if (!cfg.simulatedPrice) return null;
   return (
     <p className="notice">
-      You're on the demo desk. Its BTC price is simulated so you can see a pass or a breach in seconds. Switch to the
-      live desk for Chainlink prices nobody can set.
+      You're on the demo desk. Its BTC price is simulated so you can see a pass or a breach in seconds, and it's
+      shared by everyone trying the demo, so it may move on its own. Switch to the live desk for Chainlink prices
+      nobody can set.
     </p>
   );
 }
@@ -124,7 +125,21 @@ export function TwoViews({ d }: { d: Desk }) {
         {example ? (
           <p className="view__note">Example account. Connect a wallet and open a challenge to see your own.</p>
         ) : r ? (
-          <p className="view__note">Decrypted in your browser with a permit only your wallet can sign.</p>
+          <>
+            <p className="view__note">Decrypted in your browser with a permit only your wallet can sign.</p>
+            {r.note && <p className="view__note">{r.note}</p>}
+            {r.funded === false && status === 'Active' && (
+              <div className="view__unfunded" role="alert">
+                <p>
+                  Your challenge fee wasn't paid, so this challenge can't open positions. Nobody else can tell. End it,
+                  get test dollars, and start again.
+                </p>
+                <button className="btn btn--line" onClick={d.actions.endChallenge} disabled={d.busy !== null}>
+                  End this challenge
+                </button>
+              </div>
+            )}
+          </>
         ) : (
           <button className="btn btn--seal" onClick={d.actions.reveal} disabled={d.busy !== null}>
             Reveal my numbers
@@ -169,6 +184,10 @@ export function TwoViews({ d }: { d: Desk }) {
 export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
   const t = d.tier;
   const a = d.account;
+  // A wallet that never claimed test dollars can't pay the fee; opening first would start it at $0.
+  const neverClaimed = !!d.me && d.tokenView !== null && d.tokenView.lastFaucetAt === 0n;
+  const priceStale =
+    d.price !== null && d.maxPriceAge !== null && d.price.publishTime + d.maxPriceAge < BigInt(Math.floor(Date.now() / 1000));
   return (
     <section className="ticket" aria-labelledby="account-h">
       <h2 id="account-h">Challenge</h2>
@@ -196,7 +215,10 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
         </div>
         <div>
           <dt>If you pass</dt>
-          <dd>Fee back + 80% of profit</dd>
+          <dd>
+            Fee back + 80% of profit
+            {t && <small>profit counted up to {formatUsd(t.profitTarget * 5n, 0)}</small>}
+          </dd>
         </div>
       </dl>
       <dl className="status-list">
@@ -240,16 +262,36 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
           </>
         )}
       </dl>
+      {priceStale && !cfg.simulatedPrice && (
+        <p className="notice notice--bad" role="status">
+          The Chainlink price hasn't updated for a while, so trades and checks will wait for the next update. Try the
+          demo desk meanwhile.
+        </p>
+      )}
+      {d.me && d.gasBalance !== null && d.gasBalance < LOW_GAS && (
+        <p className="notice notice--bad" role="alert">
+          This wallet has {d.gasBalance === 0n ? 'no' : 'too little'} tBNB to pay for transactions on BNB testnet. Get some
+          free from the{' '}
+          <a href={TBNB_FAUCET} target="_blank" rel="noreferrer">
+            BNB Chain testnet faucet
+          </a>
+          , then come back. This page notices within 20 seconds.
+        </p>
+      )}
       {d.me && (
         <div className="ticket__actions">
           {a && a.status !== 'Active' && (
-            <button className="btn btn--seal" onClick={d.actions.openChallenge} disabled={d.busy !== null}>
-              {a.status === 'None' ? 'Open a $10,000 challenge' : 'Start a new challenge'}
+            <button
+              className={`btn ${neverClaimed ? 'btn--line' : 'btn--seal'}`}
+              onClick={d.actions.openChallenge}
+              disabled={d.busy !== null || neverClaimed}
+            >
+              {a.status === 'None' ? `Open a ${t ? formatUsd(t.startBalance, 0) : ''} challenge` : 'Start a new challenge'}
               {t && t.fee > 0n ? ` (${formatUsd(t.fee, 0)} fee)` : ''}
             </button>
           )}
           <button
-            className="btn btn--line"
+            className={`btn ${neverClaimed ? 'btn--seal' : 'btn--line'}`}
             onClick={d.actions.claimTestDollars}
             disabled={d.busy !== null || !faucetReady(d.tokenView?.lastFaucetAt)}
           >
@@ -259,8 +301,9 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
       )}
       {d.me && a?.status !== 'Active' && (
         <p className="hint">
-          The fee is paid in test dollars from your encrypted balance. If it can't be paid, the challenge still opens but
-          starts at $0, and nobody can tell from the chain.
+          {neverClaimed
+            ? 'Start by getting test dollars: the challenge fee is paid from them, privately.'
+            : "The fee is paid privately from your test dollars. If it can't be paid, the challenge still opens but can't trade, and nobody can tell from the chain."}
         </p>
       )}
       {cfg.simulatedPrice && d.me && (
@@ -288,6 +331,10 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
     </section>
   );
 }
+
+/** Enough tBNB for a full challenge run (about 10 transactions at 1 gwei). */
+const LOW_GAS = 3_000_000_000_000_000n; // 0.003 tBNB
+const TBNB_FAUCET = 'https://www.bnbchain.org/en/testnet-faucet';
 
 function faucetReady(lastFaucetAt?: bigint) {
   return !lastFaucetAt || Number(lastFaucetAt) + 3600 <= Math.floor(Date.now() / 1000);

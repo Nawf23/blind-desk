@@ -12,14 +12,14 @@ export type DeskConfig = {
   priceSource: string;
 };
 
-// v2 deployment (confidential fee + payout), from contracts/ignition/deployments/chain-97.
+// v3 deployment (after the independent review), from contracts/ignition/deployments/chain-97.
 export const TOKEN: Address = '0x652B9fE85D88d4634a6e16F616Cb1347144F6dd5';
 
 export const DESKS: Record<DeskId, DeskConfig> = {
   live: {
     id: 'live',
     name: 'Live desk',
-    desk: '0x16e322cAA1d36c37217cA3F903cfA9D8d1b1547F',
+    desk: '0x7F4bDD6c3D4c913f4b058f75f72b4280BDE121A1',
     oracle: '0x3aB586dDD456A2f10A818BA342aeCE1dAd98E273',
     simulatedPrice: false,
     priceSource: 'Chainlink BTC/USD',
@@ -27,8 +27,8 @@ export const DESKS: Record<DeskId, DeskConfig> = {
   demo: {
     id: 'demo',
     name: 'Demo desk',
-    desk: '0x4A01ef725E7a9Fc84aDCA169c4d3cc24854FCf7c',
-    oracle: '0xE6EE0199eE6eC5eAf9B79f9a79B457115DcF80d2',
+    desk: '0x5b2aCaA1AC4d6e78a7EEeE238663661aa0E34F73',
+    oracle: '0x5f3d0797440606D2a24781d7d4647551eC2C7C16',
     simulatedPrice: true,
     priceSource: 'Simulated BTC/USD',
   },

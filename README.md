@@ -27,12 +27,12 @@ Putting the challenge on a public blockchain fixes the first problem and makes t
 | Payout amount private | No | No | **Yes** |
 
 1. The firm publishes a **tier**: account size, pass level, breach level, position cap, fee. Tiers are public and can never be edited.
-2. You pay the **fee in a confidential dollar** (ERC-7984-style token: balances and amounts are encrypted). If the payment fails, the challenge still opens but starts at $0 and can never pass — and nobody can tell from the chain.
+2. You pay the **fee in a confidential dollar** (ERC-7984-style token: balances and amounts are encrypted). If the payment fails, the challenge still opens and looks the same on-chain, but an encrypted `funded` flag stays false: it can't open positions, so it reads like any idle account and can never pass. The trader can end it and start again.
 3. You **trade sealed**. Direction and size are encrypted in your browser. Every update realises the old position's PnL at the oracle price and opens the new one — all on encrypted values.
-4. **Decoys**: an encrypted "keep my position" flag lets you send updates that look identical to real trades, so the timing of real trades is hidden too.
+4. **Decoys**: an encrypted "keep my position" flag lets you send updates that look identical to real trades (same operations, same gas), so the timing of real trades is hidden too. A decoy keeps the same BTC amount, so it changes nothing about your account.
 5. **Anyone can request a rule check.** The contract computes your equity and the rules on encrypted data and makes **one encrypted number** public: `0` active, `1` passed, `2` breached.
 6. **Zama's network decrypts that number with a proof**, and the contract verifies the proof (`FHE.checkSignatures`) before your status changes. A forged result is rejected.
-7. **If you pass, you're paid** the fee back plus 80% of your profit — as an **encrypted transfer**. Only you can decrypt the amount.
+7. **If you pass, you're paid** the fee back plus 80% of your profit (profit counted up to 5× the target) — as an **encrypted transfer**. Only you can decrypt the amount.
 
 ## Threat model
 
@@ -43,10 +43,12 @@ Putting the challenge on a public blockchain fixes the first problem and makes t
 | Position direction & size | ✓ | ✗ | ✗ | `ebool` / `euint64`, ACL grants only the trader |
 | Balance, equity, PnL | ✓ | ✗ | ✗ | Computed on ciphertexts in `_equityAt` |
 | Whether a real trade or a decoy was sent | ✓ | ✗ | ✗ | Encrypted `keep` flag in `setPosition` |
-| Whether the fee was actually paid | ✓ | ✗ | ✗ | `FHE.select` on the transferred amount; no revert |
+| Whether the fee was actually paid | ✓ | ✗ | ✗* | Encrypted `funded` flag; an unpaid account can't trade, so its checks read "active" like any idle account |
 | Payout amount | ✓ | ✗ | ✗ | Encrypted ERC-7984 transfer; ACL grants only the trader |
-| Wallet balance (test dollars) | ✓ | ✗ | ✗ | Confidential token balance |
+| Wallet balance (test dollars) | ✓ | ✗ | ✗* | Confidential token balance |
 | Oversized orders being capped | ✓ | ✗ | ✗ | `FHE.min` against the public cap |
+
+\* The test-dollar faucet mints a fixed, public amount and its claim times are public, so someone watching a wallet that only ever used the faucet can estimate its balance, and so guess whether it could pay the fee. With a real confidential stablecoin and normal transfers this inference goes away.
 
 ### What is public, by design
 
@@ -57,11 +59,13 @@ Putting the challenge on a public blockchain fixes the first problem and makes t
 
 ### Known limitations (and why they're acceptable for v1)
 
-- **Checkpoint-based rules.** Drawdown is evaluated when someone requests a check, not on every price tick. A loss that recovers between checks can go unseen. Mitigation: anyone (including the firm) can request a check, rate-limited to once an hour for outsiders so it can't be used to binary-search a trader's equity; the trader can check anytime.
+- **Checkpoint-based rules.** Drawdown is evaluated when someone requests a check, not on every price tick. A loss that recovers between checks can go unseen. Mitigation: anyone (including the firm) can request a check. Outsiders are rate-limited to once an hour among themselves, so checks can't be used to binary-search a trader's equity; the trader can check anytime, and their own checks never delay an outsider's.
 - **Each check reveals one outcome.** Repeated checks leak a little over time ("still active"). The cooldown bounds this.
 - **Update timing is public.** Decoys make real trades indistinguishable from noise, but a determined observer still sees activity.
 - **Entry price is the oracle price at each update**, which is public. Without direction and size it reveals nothing about the position.
 - **Single market (BTC/USD) and one position per trader.** Multi-market support is an extension of the same pattern.
+- **The demo desk's simulated price is shared.** Anyone trying the demo can move it, so it may move while you trade. It refuses 0, steps over 20% and future timestamps, so nobody can freeze it. The live desk uses Chainlink and nobody can move it.
+- **Payout cap.** The profit used for a payout is capped at 5× the tier's profit target, like a real firm's maximum payout. This also bounds what a manipulated demo price could drain.
 - **Payout solvency.** If the vault is underfunded, the confidential transfer moves 0 rather than reverting (ERC-7984 semantics). The firm funds the vault; a production version would reserve funds per challenge.
 - **Testnet price freshness.** The live desk accepts Chainlink prices up to 3 hours old because testnet feeds update slowly. On mainnet this would be minutes. The demo desk uses a clearly labelled simulated price so the full flow can be shown in seconds.
 
@@ -79,7 +83,7 @@ contracts/   Solidity (Hardhat 3, Zama FHEVM v0.14, BSC testnet chain 97)
   TestConfidentialDollar.sol ERC-7984-style confidential test dollar with a faucet
   oracles/ChainlinkPriceOracle.sol  Chainlink adapter (8 decimals)
   mocks/                     simulated price feed (demo desk), test aggregator
-  test/                      22 tests: fee, payout, decoys, rules, forged results, ACL
+  test/                      26 tests: fee, unpaid fees, payout and its cap, decoys, rules, cooldowns, forged results, ACL, oracles
 web/         Vite + React + viem + Zama SDK, deployed on Cloudflare Pages
 ```
 
@@ -87,18 +91,22 @@ Key design choices:
 
 - **One revealed value per check.** Breach and pass are folded into a single `euint8` with `FHE.select`, then `FHE.makePubliclyDecryptable`. Settlement verifies the KMS proof with `FHE.checkSignatures`.
 - **Public price, private exposure.** The price move is public, so the percentage move is computed in clear; only size and direction are encrypted. This keeps the encrypted maths cheap (≈2M HCU for the heaviest transaction, well within per-transaction limits).
-- **No reverts on private conditions.** Failed fee payments, oversized orders and insufficient vault funds are all handled with `FHE.select` so that nothing about a trader's private state leaks through a failed transaction.
+- **No reverts on private conditions.** Failed fee payments, oversized orders and insufficient vault funds are all handled with `FHE.select` so that nothing about a trader's private state leaks through a failed transaction. Real orders, decoys and closes run the exact same encrypted operations, so gas used doesn't give them away either.
 - **Browser-side encryption.** Orders are encrypted on the trader's device with Zama's SDK; one wallet signature decrypts the trader's values across the desk and token contracts.
 
-## Contracts (BNB Smart Chain testnet, v2)
+## Contracts (BNB Smart Chain testnet, v3)
 
 | Contract | Address |
 | --- | --- |
-| Live desk (Chainlink BTC/USD) | [0x16e322cAA1d36c37217cA3F903cfA9D8d1b1547F](https://testnet.bscscan.com/address/0x16e322cAA1d36c37217cA3F903cfA9D8d1b1547F) |
-| Demo desk (simulated price) | [0x4A01ef725E7a9Fc84aDCA169c4d3cc24854FCf7c](https://testnet.bscscan.com/address/0x4A01ef725E7a9Fc84aDCA169c4d3cc24854FCf7c) |
+| Live desk (Chainlink BTC/USD) | [0x7F4bDD6c3D4c913f4b058f75f72b4280BDE121A1](https://testnet.bscscan.com/address/0x7F4bDD6c3D4c913f4b058f75f72b4280BDE121A1) |
+| Demo desk (simulated price) | [0x5b2aCaA1AC4d6e78a7EEeE238663661aa0E34F73](https://testnet.bscscan.com/address/0x5b2aCaA1AC4d6e78a7EEeE238663661aa0E34F73) |
 | Test Confidential Dollar (tcUSD) | [0x652B9fE85D88d4634a6e16F616Cb1347144F6dd5](https://testnet.bscscan.com/address/0x652B9fE85D88d4634a6e16F616Cb1347144F6dd5) |
 | Chainlink price adapter | [0x3aB586dDD456A2f10A818BA342aeCE1dAd98E273](https://testnet.bscscan.com/address/0x3aB586dDD456A2f10A818BA342aeCE1dAd98E273) |
-| Simulated price feed (demo only) | [0xE6EE0199eE6eC5eAf9B79f9a79B457115DcF80d2](https://testnet.bscscan.com/address/0xE6EE0199eE6eC5eAf9B79f9a79B457115DcF80d2) |
+| Simulated price feed (demo only) | [0x5f3d0797440606D2a24781d7d4647551eC2C7C16](https://testnet.bscscan.com/address/0x5f3d0797440606D2a24781d7d4647551eC2C7C16) |
+
+## Review
+
+Before submission the contracts and app were reviewed by an independent pass that hadn't seen them being written. It found that an unpaid challenge could still pass, that an early check could reveal whether the fee was paid, that decoys slightly re-sized a position, that a trader's own check delayed outsiders' checks, and that the demo price could be frozen. All are fixed in v3 and covered by tests.
 
 ## Run it yourself
 
@@ -106,12 +114,12 @@ Key design choices:
 # contracts
 cd contracts
 npm install
-npx hardhat test                      # 22 tests on a local FHEVM
+npx hardhat test                      # 26 tests on a local FHEVM
 
 # deploy to BSC testnet (keys stay in Hardhat's encrypted keystore)
 npx hardhat keystore set BSC_TESTNET_RPC_URL
 npx hardhat keystore set BSC_TESTNET_PRIVATE_KEY
-npm run deploy:v2:bscTestnet
+npm run deploy:v3:bscTestnet
 npm run fund:vaults:bscTestnet
 npm run smoke:desk:bscTestnet         # full end-to-end run on the real chain
 
@@ -123,7 +131,7 @@ npm run dev
 
 ## Try it
 
-1. Open https://blind-desk.pages.dev/?desk=demo with MetaMask on BNB Smart Chain testnet (you need a little tBNB for gas).
+1. Open https://blind-desk.pages.dev/?desk=demo with MetaMask on BNB Smart Chain testnet. You need a little tBNB for gas: get it free from the [BNB Chain testnet faucet](https://www.bnbchain.org/en/testnet-faucet).
 2. **Get 1,000 test dollars** → **Open a $10,000 challenge**.
 3. **Seal and send order** (Long $20,000) → **+5%** → **Reveal my numbers** → **Check my rules**.
 4. Reveal again to see your **private payout**.

@@ -1,8 +1,8 @@
-// End-to-end check of Blind Desk v2 on BSC testnet using Zama's real network (demo desk).
+// End-to-end check of Blind Desk (newest deployment) on BSC testnet using Zama's real network (demo desk).
 // Run: npx hardhat run --network bscTestnet scripts/smoke-desk.ts
 import { network } from 'hardhat';
 
-import { deployedAddress } from './lib/deployment.js';
+import { TOKEN_ADDRESS, firstDeployed } from './lib/deployment.js';
 import { createZamaClient, userDecrypt, withRetry } from './lib/zama.js';
 
 const usd = (n: number) => BigInt(Math.round(n * 1_000_000));
@@ -17,10 +17,13 @@ const publicClient = await viem.getPublicClient();
 const chainId = await publicClient.getChainId();
 const me = wallet.account.address;
 
-const deskAddress = deployedAddress(chainId, 'BlindDeskV2Module#DemoDesk');
+const deskAddress = firstDeployed(chainId, ['BlindDeskV3Module#DemoDesk', 'BlindDeskV2Module#DemoDesk']);
 const desk = await viem.getContractAt('BlindDesk', deskAddress);
-const oracle = await viem.getContractAt('MockPriceOracle', deployedAddress(chainId, 'BlindDeskV2Module#MockPriceOracle'));
-const tokenAddress = deployedAddress(chainId, 'BlindDeskV2Module#TestConfidentialDollar');
+const oracle = await viem.getContractAt(
+  'MockPriceOracle',
+  firstDeployed(chainId, ['BlindDeskV3Module#MockPriceOracle', 'BlindDeskV2Module#MockPriceOracle']),
+);
+const tokenAddress = TOKEN_ADDRESS;
 const token = await viem.getContractAt('TestConfidentialDollar', tokenAddress);
 
 async function send(label: string, hash: `0x${string}`) {

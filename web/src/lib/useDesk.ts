@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Address, Hash, Hex, WalletClient } from 'viem';
 
 import { blindDeskAbi, mockOracleAbi, priceOracleAbi, tokenAbi } from '../abi';
@@ -43,6 +43,10 @@ export type TokenView = { isOperator: boolean; lastFaucetAt: bigint };
 export type Revealed = {
   /** Handles the values were decrypted from; a value is stale once its handle changes. */
   from: Handles;
+  /** Whether this challenge's fee was paid (private to the trader). */
+  funded?: boolean;
+  /** Set when equity could not be re-marked, so the numbers shown are from the last mark. */
+  note?: string;
   cash?: bigint;
   isLong?: boolean;
   size?: bigint;
@@ -60,6 +64,7 @@ const ACTION_NAMES: Record<string, string> = {
   setPrice: 'set simulated price',
   setOperator: 'allow the desk to collect the fee',
   faucet: 'claim test dollars',
+  endChallenge: 'end challenge',
 };
 
 export type OrderKind = 'order' | 'close' | 'decoy';
@@ -73,6 +78,11 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
   const [account, setAccount] = useState<AccountView | null>(null);
   const [handles, setHandles] = useState<Handles | null>(null);
   const [tokenView, setTokenView] = useState<TokenView | null>(null);
+  /** Native tBNB balance, to warn a new wallet that it can't pay gas yet. */
+  const [gasBalance, setGasBalance] = useState<bigint | null>(null);
+  const [maxPriceAge, setMaxPriceAge] = useState<bigint | null>(null);
+  // Polls can overlap with a refresh after a transaction; only the newest one may write state.
+  const refreshSeq = useRef(0);
   const [revealed, setRevealed] = useState<Revealed | null>(null);
   const [lastOutcome, setLastOutcome] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -82,12 +92,28 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
   const log = useCallback((a: Omit<Activity, 'at'>) => setActivity((xs) => [{ ...a, at: Date.now() }, ...xs].slice(0, 12)), []);
 
   const refresh = useCallback(async () => {
-    const [p, publishTime] = await publicClient.readContract({ address: cfg.oracle, abi: priceOracleAbi, functionName: 'latestPrice' });
+    const seq = ++refreshSeq.current;
+    const stale = () => seq !== refreshSeq.current;
+    const [[p, publishTime], age] = await Promise.all([
+      publicClient.readContract({ address: cfg.oracle, abi: priceOracleAbi, functionName: 'latestPrice' }),
+      publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'maxPriceAge' }),
+    ]);
+    if (stale()) return;
     setPrice({ price: p, publishTime });
+    setMaxPriceAge(age);
 
     let tierId = 0;
     if (me) {
-      const a = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getAccount', args: [me] });
+      const [a, h, [isOperator, lastFaucetAt, bnb]] = await Promise.all([
+        publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getAccount', args: [me] }),
+        readHandles(cfg, me),
+        Promise.all([
+          publicClient.readContract({ address: TOKEN, abi: tokenAbi, functionName: 'isOperator', args: [me, cfg.desk] }),
+          publicClient.readContract({ address: TOKEN, abi: tokenAbi, functionName: 'lastFaucetAt', args: [me] }),
+          publicClient.getBalance({ address: me }),
+        ]),
+      ]);
+      if (stale()) return;
       const view: AccountView = {
         status: STATUS[a[0]] ?? 'None',
         tierId: a[1],
@@ -99,18 +125,17 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
       };
       setAccount(view);
       tierId = view.status === 'None' ? 0 : view.tierId;
-      setHandles(await readHandles(cfg, me));
-      const [isOperator, lastFaucetAt] = await Promise.all([
-        publicClient.readContract({ address: TOKEN, abi: tokenAbi, functionName: 'isOperator', args: [me, cfg.desk] }),
-        publicClient.readContract({ address: TOKEN, abi: tokenAbi, functionName: 'lastFaucetAt', args: [me] }),
-      ]);
+      setHandles(h);
       setTokenView({ isOperator, lastFaucetAt });
+      setGasBalance(bnb);
     } else {
       setAccount(null);
       setHandles(null);
       setTokenView(null);
+      setGasBalance(null);
     }
     const t = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getTier', args: [tierId] });
+    if (stale()) return;
     setTier({
       startBalance: t.startBalance,
       profitTarget: t.profitTarget,
@@ -235,14 +260,23 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
 
   const reveal = () => run('Revealing your numbers', async () => {
     if (!wallet || !handles) throw new Error('Connect a wallet first.');
+    let note: string | undefined;
     if (account?.status === 'Active') {
-      await freshenDemoPrice();
-      setBusy('Updating equity at the current price');
-      await write('markEquity', [], 'Equity marked');
+      try {
+        await freshenDemoPrice();
+        setBusy('Updating equity at the current price');
+        await write('markEquity', [], 'Equity marked');
+      } catch (e) {
+        // Still show what can be shown (balance, position, last marked equity), and say why equity is older.
+        if (/User rejected|denied/i.test(collectText(e))) throw e;
+        note = `Equity is from your last update, not the current price: ${readable(e)}`;
+      }
     }
     const fresh = await readHandles(cfg, me!);
+    const fundedHandle = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getFunded', args: [me!] });
     setBusy('Sign the permit in your wallet');
     const values = await decryptPrivate(wallet, [
+      { handle: fundedHandle, contract: cfg.desk },
       { handle: fresh.cash, contract: cfg.desk },
       { handle: fresh.isLong, contract: cfg.desk },
       { handle: fresh.size, contract: cfg.desk },
@@ -252,6 +286,8 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     ]);
     setRevealed({
       from: fresh,
+      funded: values.get(fundedHandle) as boolean | undefined,
+      note,
       cash: values.get(fresh.cash) as bigint | undefined,
       isLong: values.get(fresh.isLong) as boolean | undefined,
       size: values.get(fresh.size) as bigint | undefined,
@@ -281,6 +317,12 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     await settle();
   });
 
+  const endChallenge = () => run('Ending challenge', async () => {
+    await write('endChallenge', [], 'Challenge ended');
+    setRevealed(null);
+    setLastOutcome(null);
+  });
+
   const movePrice = (bps: number) => run('Moving the simulated price', async () => {
     if (!price) return;
     const next = (price.price * BigInt(10_000 + bps)) / 10_000n;
@@ -307,6 +349,8 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     account,
     handles,
     tokenView,
+    gasBalance,
+    maxPriceAge,
     revealed: revealedIsCurrent ? revealed : null,
     lastOutcome,
     busy,
@@ -317,6 +361,7 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
       openChallenge,
       placeOrder,
       reveal,
+      endChallenge,
       checkRules,
       movePrice,
       refreshPrice,
@@ -352,11 +397,16 @@ export function readable(e: unknown): string {
   if (/TierInactive/.test(full)) return 'This challenge tier is closed to new traders.';
   if (/NotOperator/.test(full)) return 'The desk needs your permission to collect the fee. Press the button again and approve "allow the desk to collect the fee".';
   if (/FaucetCooldown/.test(full)) return 'You already claimed test dollars in the last hour. Try again later.';
-  if (/insufficient funds/i.test(full)) return 'Your wallet needs a little tBNB for gas. Get some from the BNB testnet faucet.';
+  if (/NoPendingCheck/.test(full)) return 'That rule check was already settled. The page will catch up in a moment.';
+  if (/PriceStepTooLarge/.test(full)) return 'The simulated price can move at most 20% at a time.';
+  if (/InvalidPrice/.test(full)) return 'The price source returned no valid price. Try again shortly.';
+  if (/relayer|gateway|kms|fetch failed|Failed to fetch|timed? ?out|ETIMEDOUT|503|502/i.test(full))
+    return "Zama's network didn't answer in time. Wait a minute and try again; nothing was lost.";
+  if (/insufficient funds/i.test(full)) return 'Your wallet needs a little tBNB for gas. Get it free at bnbchain.org/en/testnet-faucet, then try again.';
   return (err?.shortMessage ?? err?.message ?? String(e)).split('\n')[0];
 }
 
-function collectText(e: unknown, depth = 0): string {
+export function collectText(e: unknown, depth = 0): string {
   if (!e || depth > 6) return '';
   if (typeof e === 'string') return e;
   const o = e as { message?: string; shortMessage?: string; details?: string; data?: { errorName?: string }; cause?: unknown };
