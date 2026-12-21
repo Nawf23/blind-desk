@@ -274,7 +274,7 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     }
     const fresh = await readHandles(cfg, me!);
     const fundedHandle = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getFunded', args: [me!] });
-    setBusy('Sign the permit in your wallet');
+    setBusy('Sign the decryption request in your wallet');
     const values = await decryptPrivate(wallet, [
       { handle: fundedHandle, contract: cfg.desk },
       { handle: fresh.cash, contract: cfg.desk },

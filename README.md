@@ -132,6 +132,7 @@ npm run dev
 ## Try it
 
 1. Open https://blinddesk.victornawf.xyz/?desk=demo with MetaMask on BNB Smart Chain testnet. You need a little tBNB for gas: get it free from the [BNB Chain testnet faucet](https://www.bnbchain.org/en/testnet-faucet).
+   > **Wallet warning:** the domain is new, and MetaMask's automated scanner currently labels it as possible phishing. A false-positive review is open with MetaMask ([issue](https://github.com/MetaMask/eth-phishing-detect/issues/325058)). The app is open source, testnet-only, never asks for a recovery phrase or private key, and only touches the test contracts listed below.
 2. **Get 1,000 test dollars** → **Open a $10,000 challenge**.
 3. **Seal and send order** (Long $20,000) → **+5%** → **Reveal my numbers** → **Check my rules**.
 4. Reveal again to see your **private payout**.

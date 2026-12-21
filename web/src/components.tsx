@@ -126,7 +126,7 @@ export function TwoViews({ d }: { d: Desk }) {
           <p className="view__note">Example account. Connect a wallet and open a challenge to see your own.</p>
         ) : r ? (
           <>
-            <p className="view__note">Decrypted in your browser with a permit only your wallet can sign.</p>
+            <p className="view__note">Decrypted in your browser after you sign a one-time decryption request. Only your wallet can do this.</p>
             {r.note && <p className="view__note">{r.note}</p>}
             {r.funded === false && status === 'Active' && (
               <div className="view__unfunded" role="alert">
