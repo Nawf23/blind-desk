@@ -318,6 +318,11 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
           </button>
         </div>
       )}
+      {d.me && !faucetReady(d.tokenView?.lastFaucetAt) && (
+        <p className="hint">
+          You can get test dollars once an hour; next in {faucetWaitMinutes(d.tokenView?.lastFaucetAt)} min.
+        </p>
+      )}
       {d.me && a?.status !== 'Active' && (
         <p className="hint">
           {neverClaimed
@@ -355,6 +360,11 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
 const LOW_GAS = 3_000_000_000_000_000n; // 0.003 tBNB
 const TBNB_FAUCET = 'https://www.bnbchain.org/en/testnet-faucet';
 
+function faucetWaitMinutes(lastFaucetAt?: bigint) {
+  if (!lastFaucetAt) return 0;
+  return Math.max(1, Math.ceil((Number(lastFaucetAt) + 3600 - Math.floor(Date.now() / 1000)) / 60));
+}
+
 function faucetReady(lastFaucetAt?: bigint) {
   return !lastFaucetAt || Number(lastFaucetAt) + 3600 <= Math.floor(Date.now() / 1000);
 }
@@ -365,7 +375,19 @@ export function OrderTicket({ d }: { d: Desk }) {
   const active = d.account?.status === 'Active';
   const units = toUsdUnits(size);
   const cap = d.tier?.maxPositionSize;
-  const valid = units !== null && units > 0n;
+  // Anything up to $10 billion is sent as typed (the contract caps it privately); more would not fit in 64 bits.
+  const MAX_UNITS = 10_000_000_000n * 1_000_000n;
+  const valid = units !== null && units > 0n && units <= MAX_UNITS;
+  const sizeProblem =
+    size.trim() === ''
+      ? 'Enter a size in USD, for example 20000.'
+      : units === null
+        ? 'Use numbers only, for example 20000 or 1500.50.'
+        : units === 0n
+          ? 'A size of 0 opens nothing. To close your position, use Close position.'
+          : units > MAX_UNITS
+            ? 'That is too large. Enter up to $10,000,000,000.'
+            : null;
 
   function submit(e: FormEvent) {
     e.preventDefault();
@@ -399,7 +421,13 @@ export function OrderTicket({ d }: { d: Desk }) {
             aria-invalid={!valid}
             aria-describedby="size-hint"
           />
-          {cap !== undefined && <small id="size-hint">Orders above {formatUsd(cap, 0)} are capped privately.</small>}
+          {sizeProblem ? (
+            <small id="size-hint" className="field__error">
+              {sizeProblem}
+            </small>
+          ) : (
+            cap !== undefined && <small id="size-hint">Orders above {formatUsd(cap, 0)} are capped privately.</small>
+          )}
         </label>
         <button type="submit" className="btn btn--seal btn--wide" disabled={!active || !valid || d.busy !== null}>
           Seal and send order

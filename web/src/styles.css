@@ -850,3 +850,24 @@ h3 {
   color: var(--ink-soft);
   cursor: default;
 }
+
+.field__error {
+  color: var(--bad);
+}
+
+/* Explorer links in the activity log: a full-height tap target without changing the row's look */
+.log__item {
+  align-items: center;
+  padding: 0;
+}
+
+.log__item > span {
+  padding: 0.6rem 0;
+}
+
+.log__item a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  white-space: nowrap;
+}
