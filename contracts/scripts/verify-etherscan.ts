@@ -55,18 +55,17 @@ for (const t of targets) {
     console.log(`${artifact.contractName} ${t.address}: ${submit.result}`);
     continue;
   }
-  process.stdout.write(`${artifact.contractName} ${t.address}: submitted, checking `);
-  for (let i = 0; i < 20; i++) {
-    await sleep(5000);
+  console.log(`${artifact.contractName} ${t.address}: submitted (guid ${submit.result})`);
+  let last = '';
+  for (let i = 0; i < 40; i++) {
+    await sleep(6000);
     const status = (await (
       await fetch(`${API}&module=contract&action=checkverifystatus&guid=${submit.result}&apikey=${apiKey}`)
-    ).json()) as { result: string };
-    if (/Pending/i.test(status.result)) {
-      process.stdout.write('.');
-      continue;
-    }
-    console.log(` ${status.result}`);
-    break;
+    ).json()) as { status: string; message: string; result: string };
+    const line = `${status.status} ${status.message}: ${status.result}`;
+    if (line !== last) console.log(`  ${line}`);
+    last = line;
+    if (!/Pending/i.test(status.result)) break;
   }
 }
 console.log('\nDone. Check https://testnet.bscscan.com/address/<address>#code');
