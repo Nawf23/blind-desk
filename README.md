@@ -131,8 +131,17 @@ npm run dev
 
 ## Try it
 
-1. Open https://blinddesk.victornawf.xyz/?desk=demo with MetaMask on BNB Smart Chain testnet. You need a little tBNB for gas: get it free from the [BNB Chain testnet faucet](https://www.bnbchain.org/en/testnet-faucet).
-   > **Wallet warning:** the domain is new, and MetaMask's automated scanner currently labels it as possible phishing. A false-positive review is open with MetaMask ([issue](https://github.com/MetaMask/eth-phishing-detect/issues/325058)). The app is open source, testnet-only, never asks for a recovery phrase or private key, and only touches the test contracts listed below.
-2. **Get 1,000 test dollars** → **Open a $10,000 challenge**.
-3. **Seal and send order** (Long $20,000) → **+5%** → **Reveal my numbers** → **Check my rules**.
-4. Reveal again to see your **private payout**.
+About 5 minutes and ~10 wallet confirmations, all on BNB Smart Chain testnet with test money.
+
+1. Open https://blinddesk.victornawf.xyz/?desk=demo in a browser with MetaMask (on a phone, inside the MetaMask app's browser). You need a little tBNB for gas (0.01 covers a full run): get it free from the [BNB Chain testnet faucet](https://www.bnbchain.org/en/testnet-faucet).
+   > **Wallet warning:** the domain is new, and MetaMask's automated scanner currently labels it as possible phishing. A false-positive review is open with MetaMask ([issue](https://github.com/MetaMask/eth-phishing-detect/issues/325058)). The app is open source, testnet-only, never asks for a recovery phrase or private key, and only touches the test contracts listed above.
+2. **Connect wallet** and approve switching to BNB Smart Chain Testnet.
+3. **Get 1,000 test dollars** (once an hour).
+4. **Open a $10,000 challenge** — the $100 fee is paid privately (first time: also "allow the desk to collect the fee").
+5. **Seal and send order** — e.g. Long $30,000. Optionally **Send a decoy**: it looks like a trade on-chain but changes nothing.
+6. **+5%** to move the simulated price.
+7. **Reveal my numbers** — your balance, position and equity decrypt for you only; the firm's side stays black.
+8. **Check my rules** — pass at +$1,000. Zama decrypts only the outcome, with a proof the contract verifies.
+9. **Reveal** again to see your private payout: fee back + 80% of profit (profit counted up to $5,000).
+
+The live desk works the same way, priced by Chainlink's BNB testnet feed, so passing there needs a real market move.
