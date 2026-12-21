@@ -91,7 +91,7 @@ Key design choices:
 
 - **One revealed value per check.** Breach and pass are folded into a single `euint8` with `FHE.select`, then `FHE.makePubliclyDecryptable`. Settlement verifies the KMS proof with `FHE.checkSignatures`.
 - **Public price, private exposure.** The price move is public, so the percentage move is computed in clear; only size and direction are encrypted. This keeps the encrypted maths cheap (≈2M HCU for the heaviest transaction, well within per-transaction limits).
-- **No reverts on private conditions.** Failed fee payments, oversized orders and insufficient vault funds are all handled with `FHE.select` so that nothing about a trader's private state leaks through a failed transaction. Real orders, decoys and closes run the exact same encrypted operations, so gas used doesn't give them away either.
+- **No reverts on private conditions.** Failed fee payments, oversized orders and insufficient vault funds are all handled with `FHE.select` so that nothing about a trader's private state leaks through a failed transaction. Real orders, decoys and closes run the exact same encrypted operations, so gas doesn't give them away either. Example from Dec 21, 2026: a decoy ([0xba93f0c7…](https://testnet.bscscan.com/tx/0xba93f0c7d01044b82c3f9e4883ffbec34a4927df19834c1d3e7bcbb203f52561)) and a real close ([0xb0bcd276…](https://testnet.bscscan.com/tx/0xb0bcd276fb749b0440bfdb4205075a2c9731d8b3b79d99f3c19853719fceab86)) are both 484 bytes, with gas limits of 1,222,419 and 1,222,437. (Updates sent before the public price has moved cost less, whether real or decoy.)
 - **Browser-side encryption.** Orders are encrypted on the trader's device with Zama's SDK; one wallet signature decrypts the trader's values across the desk and token contracts.
 
 ## Tiers on the live contracts
@@ -110,7 +110,7 @@ Each desk has two tiers: **tier 0** charges a $100 fee in confidential test doll
 
 ## Review
 
-Before submission the contracts and app were reviewed by an independent pass that hadn't seen them being written. It found that an unpaid challenge could still pass, that an early check could reveal whether the fee was paid, that decoys slightly re-sized a position, that a trader's own check delayed outsiders' checks, and that the demo price could be frozen. All are fixed in v3 and covered by tests.
+Before submission the contracts and app went through a separate AI review pass that hadn't seen them being written (it isn't a professional audit). It found that an unpaid challenge could still pass, that an early check could reveal whether the fee was paid, that decoys slightly re-sized a position, that a trader's own check delayed outsiders' checks, and that the demo price could be frozen. All are fixed in v3 and covered by tests.
 
 ## Run it yourself
 
@@ -137,8 +137,8 @@ npm run dev
 
 About 5 minutes and ~8 wallet confirmations, all on BNB Smart Chain testnet with test money. The website opens the free tier, so it never asks for a token approval.
 
-1. Open https://blinddesk.victornawf.xyz/?desk=demo in a browser with MetaMask (on a phone, inside the MetaMask app's browser). You need a little tBNB for gas (0.01 covers a full run): get it free from the [BNB Chain testnet faucet](https://www.bnbchain.org/en/testnet-faucet).
-   > **Wallet warning:** the domain is new, and MetaMask's automated scanner currently labels it as possible phishing. A false-positive review is open with MetaMask ([issue](https://github.com/MetaMask/eth-phishing-detect/issues/325058)). The app is open source, testnet-only, never asks for a recovery phrase or private key, and only touches the test contracts listed above.
+1. Open https://blinddesk.victornawf.xyz/?desk=demo in a browser with Rabby or MetaMask (on a phone, inside the MetaMask app's browser). You need a little tBNB for gas (0.01 covers a full run): get it free from the [BNB Chain testnet faucet](https://www.bnbchain.org/en/testnet-faucet).
+   > **Wallet warning:** the domain is new, and MetaMask's automated scanner currently labels it as possible phishing. The label comes from Blockaid, MetaMask's scanner; a false-positive report is open with them and with MetaMask ([issue](https://github.com/MetaMask/eth-phishing-detect/issues/325058)). Rabby connects without a malicious-site warning. The app is open source, testnet-only, never asks for a recovery phrase or private key, and only touches the test contracts listed above.
 2. **Connect wallet** and approve switching to BNB Smart Chain Testnet.
 3. **Open a $10,000 challenge** (free).
 4. **Seal and send order** — e.g. Long $30,000. Optionally **Send a decoy**: it looks like a trade on-chain but changes nothing.
