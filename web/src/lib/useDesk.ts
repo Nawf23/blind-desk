@@ -63,7 +63,7 @@ const ACTION_NAMES: Record<string, string> = {
   settleCheck: 'record verified result',
   setPrice: 'set simulated price',
   setOperator: 'allow the desk to collect the fee',
-  faucet: 'claim test dollars',
+  faucet: 'get 1,000 test dollars',
   endChallenge: 'end challenge',
 };
 
@@ -227,8 +227,8 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     await write('setPrice', [current], 'Simulated price refreshed', cfg.oracle, mockOracleAbi);
   }, [cfg, write]);
 
-  const claimTestDollars = () => run('Claiming test dollars', async () => {
-    await write('faucet', [], 'Claimed 1,000 test dollars (amount encrypted)', TOKEN, tokenAbi);
+  const claimTestDollars = () => run('Getting test dollars', async () => {
+    await write('faucet', [], 'Received 1,000 test dollars (amount encrypted)', TOKEN, tokenAbi);
   });
 
   const openChallenge = () => run('Opening challenge', async () => {
@@ -396,7 +396,7 @@ export function readable(e: unknown): string {
   if (/CheckAlreadyPending/.test(full)) return 'A rule check is already waiting to be settled. Press "Finish pending check".';
   if (/TierInactive/.test(full)) return 'This challenge tier is closed to new traders.';
   if (/NotOperator/.test(full)) return 'The desk needs your permission to collect the fee. Press the button again and approve "allow the desk to collect the fee".';
-  if (/FaucetCooldown/.test(full)) return 'You already claimed test dollars in the last hour. Try again later.';
+  if (/FaucetCooldown/.test(full)) return 'You already got test dollars in the last hour. Try again later.';
   if (/NoPendingCheck/.test(full)) return 'That rule check was already settled. The page will catch up in a moment.';
   if (/PriceStepTooLarge/.test(full)) return 'The simulated price can move at most 20% at a time.';
   if (/InvalidPrice/.test(full)) return 'The price source returned no valid price. Try again shortly.';

@@ -497,6 +497,10 @@ export function Footer({ cfg }: { cfg: DeskConfig }) {
     <footer className="foot">
       <p>Built on BNB Smart Chain testnet with the Zama Protocol for the BNB Chain Privacy Hackathon.</p>
       <p>
+        Testnet only: no real money is involved. Blind Desk will never ask for your recovery phrase or private key, and
+        never asks you to approve spending of your real tokens.
+      </p>
+      <p>
         <a href={`${EXPLORER}/address/${cfg.desk}`} target="_blank" rel="noreferrer">
           {cfg.name} contract
         </a>
