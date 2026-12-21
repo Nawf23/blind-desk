@@ -38,7 +38,7 @@
     "deploy:desk:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskDemo.ts",
     "deploy:v2:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskV2.ts",
     "deploy:v3:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskV3.ts",
-    "verify:v3:bscTestnet": "hardhat ignition verify chain-97",
+    "verify:v3:bscTestnet": "hardhat ignition verify --network bscTestnet chain-97",
     "nonce:bscTestnet": "hardhat run --network bscTestnet scripts/nonce.ts",
     "fund:vaults:bscTestnet": "hardhat run --network bscTestnet scripts/fund-vaults.ts",
     "add:free-tier:bscTestnet": "hardhat run --network bscTestnet scripts/add-free-tier.ts",
