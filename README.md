@@ -4,7 +4,7 @@
 
 Blind Desk is a funded-trader challenge on BNB Smart Chain where your trades, balance, profit and payout are encrypted with the Zama Protocol (FHE). The firm's contract still checks your rules and pays you — and learns exactly one thing: whether you passed.
 
-- **Live app:** https://blind-desk.pages.dev (BNB Smart Chain testnet)
+- **Live app:** https://blinddesk.victornawf.xyz (BNB Smart Chain testnet; mirror: https://blind-desk.pages.dev)
 - **Track:** Zama — Confidential Onchain Finance, BNB Chain Privacy Hackathon
 
 ## The problem
@@ -131,7 +131,7 @@ npm run dev
 
 ## Try it
 
-1. Open https://blind-desk.pages.dev/?desk=demo with MetaMask on BNB Smart Chain testnet. You need a little tBNB for gas: get it free from the [BNB Chain testnet faucet](https://www.bnbchain.org/en/testnet-faucet).
+1. Open https://blinddesk.victornawf.xyz/?desk=demo with MetaMask on BNB Smart Chain testnet. You need a little tBNB for gas: get it free from the [BNB Chain testnet faucet](https://www.bnbchain.org/en/testnet-faucet).
 2. **Get 1,000 test dollars** → **Open a $10,000 challenge**.
 3. **Seal and send order** (Long $20,000) → **+5%** → **Reveal my numbers** → **Check my rules**.
 4. Reveal again to see your **private payout**.
