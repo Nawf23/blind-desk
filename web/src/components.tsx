@@ -196,7 +196,9 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
   const t = d.tier;
   const a = d.account;
   // A wallet that never claimed test dollars can't pay the fee; opening first would start it at $0.
-  const neverClaimed = !!d.me && d.tokenView !== null && d.tokenView.lastFaucetAt === 0n;
+  // A revealed balance that covers the fee (e.g. test dollars received by transfer) also counts.
+  const coversFee = d.revealed?.walletBalance !== undefined && t !== null && d.revealed.walletBalance >= t.fee;
+  const neverClaimed = !!d.me && d.tokenView !== null && d.tokenView.lastFaucetAt === 0n && !coversFee;
   const priceStale =
     d.price !== null && d.maxPriceAge !== null && d.price.publishTime + d.maxPriceAge < BigInt(Math.floor(Date.now() / 1000));
   return (
@@ -326,7 +328,7 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
       {d.me && a?.status !== 'Active' && (
         <p className="hint">
           {neverClaimed
-            ? 'Start by getting test dollars: the challenge fee is paid from them, privately.'
+            ? 'Start by getting test dollars: the challenge fee is paid from them, privately. Already have some? Reveal your balance above.'
             : "The fee is paid privately from your test dollars. If it can't be paid, the challenge still opens but can't trade, and nobody can tell from the chain."}
         </p>
       )}
