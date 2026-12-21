@@ -103,8 +103,7 @@ async function ensureBscTestnet(provider: EIP1193Provider) {
   try {
     await provider.request({ method: 'wallet_switchEthereumChain', params: [{ chainId: hexId }] });
   } catch (err) {
-    // 4902: the wallet doesn't know the chain yet.
-    if ((err as { code?: number }).code !== 4902) throw err;
+    if (!isUnknownChain(err)) throw err;
     await provider.request({
       method: 'wallet_addEthereumChain',
       params: [
@@ -118,6 +117,14 @@ async function ensureBscTestnet(provider: EIP1193Provider) {
       ],
     });
   }
+}
+
+// The wallet doesn't know the chain yet. MetaMask says so with code 4902; Rabby and some
+// others wrap it (-32603 with data.originalError.code 4902) or only say it in the message.
+function isUnknownChain(err: unknown): boolean {
+  const e = err as { code?: number; message?: string; data?: { originalError?: { code?: number } } };
+  if (e?.code === 4902 || e?.data?.originalError?.code === 4902) return true;
+  return /unrecognized chain|unknown chain|chain .*not (been )?added|try adding the chain/i.test(e?.message ?? '');
 }
 
 export async function waitFor(hash: Hash) {
