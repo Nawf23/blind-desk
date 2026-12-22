@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { Address, Hash, Hex, WalletClient } from 'viem';
+import { type Address, type Hash, type Hex, parseEventLogs, type WalletClient } from 'viem';
 
 import { blindDeskAbi, mockOracleAbi, priceOracleAbi, tokenAbi } from '../abi';
 import { type DeskConfig, TIER_ID, TOKEN } from '../config';
@@ -313,7 +313,8 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     if (!me) throw new Error('Connect a wallet first.');
     if (!account?.checkPending) {
       await freshenDemoPrice();
-      await write('requestCheck', [me], 'Rule check requested');
+      const hash = await write('requestCheck', [me], 'Rule check requested');
+      await rememberCheckPrice(cfg.desk, me, hash);
     }
     await settle();
   });
@@ -343,6 +344,8 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     revealed.from.payout === handles.payout &&
     revealed.from.walletBalance === handles.walletBalance;
 
+  const shown = revealedIsCurrent ? withDecidingEquity(cfg.desk, me, account, revealed) : null;
+
   return {
     me,
     tier,
@@ -352,7 +355,7 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     tokenView,
     gasBalance,
     maxPriceAge,
-    revealed: revealedIsCurrent ? revealed : null,
+    revealed: shown,
     lastOutcome,
     busy,
     error,
@@ -369,6 +372,61 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
       refresh: () => run('Refreshing', async () => {}),
     },
   };
+}
+
+const MAX_MOVE_PPM = 10_000_000n;
+const PPM = 1_000_000n;
+
+/** Same integer maths as the contract's _equityAt, on the trader's own decrypted numbers. */
+export function equityAt(cash: bigint, size: bigint, isLong: boolean, entry: bigint, price: bigint): bigint {
+  if (entry === 0n || price === entry) return cash;
+  const up = price > entry;
+  let move = ((up ? price - entry : entry - price) * PPM) / entry;
+  if (move > MAX_MOVE_PPM) move = MAX_MOVE_PPM;
+  const pnl = (size * move) / PPM;
+  if (up === isLong) return cash + pnl;
+  return cash >= pnl ? cash - pnl : 0n;
+}
+
+const checkKey = (desk: Address, me: Address, checkedAt: bigint) => `blind-desk:check:${desk}:${me}:${checkedAt}`.toLowerCase();
+const checkPrices = new Map<string, string>();
+
+/** Keeps the public price a rule check used, so equity at that check can be shown after the challenge ends. */
+async function rememberCheckPrice(desk: Address, me: Address, hash: Hash) {
+  try {
+    const receipt = await publicClient.getTransactionReceipt({ hash });
+    const [ev] = parseEventLogs({ abi: blindDeskAbi, eventName: 'CheckRequested', logs: receipt.logs });
+    const block = await publicClient.getBlock({ blockNumber: receipt.blockNumber });
+    if (!ev) return;
+    const key = checkKey(desk, me, block.timestamp);
+    checkPrices.set(key, ev.args.price.toString());
+    localStorage.setItem(key, ev.args.price.toString());
+  } catch {
+    // Display only: without it the page says the equity shown is from the last update.
+  }
+}
+
+function checkPriceFor(desk: Address, me: Address, checkedAt: bigint): bigint | null {
+  const key = checkKey(desk, me, checkedAt);
+  try {
+    const v = checkPrices.get(key) ?? localStorage.getItem(key);
+    return v ? BigInt(v) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The contract stores a trader-readable equity only on position updates and "Reveal". Once a rule check has
+ * ended the challenge, show the equity that check was decided on instead of that older figure.
+ */
+function withDecidingEquity(desk: Address, me: Address | undefined, account: AccountView | null, r: Revealed | null): Revealed | null {
+  if (!r || !me || !account || (account.status !== 'Passed' && account.status !== 'Failed')) return r;
+  if (r.cash === undefined || r.size === undefined || r.isLong === undefined) return r;
+  if (r.size === 0n) return { ...r, equity: r.cash, note: undefined };
+  const price = checkPriceFor(desk, me, account.lastCheckAt);
+  if (price === null) return { ...r, note: 'Equity is from your last position update, not from the rule check that ended this challenge.' };
+  return { ...r, equity: equityAt(r.cash, r.size, r.isLong, account.entryPrice, price), note: 'Equity is at the price the final rule check used.' };
 }
 
 async function readHandles(cfg: DeskConfig, me: Address): Promise<Handles> {

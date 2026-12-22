@@ -244,7 +244,7 @@ export function AccountTicket({ d, cfg }: { d: Desk; cfg: DeskConfig }) {
         </div>
         <div>
           <dt>Your challenge</dt>
-          <dd className={`state state--${a?.status ?? 'None'}`}>{!d.me ? 'Wallet not connected' : a?.status === 'None' ? 'Not started' : a?.status}</dd>
+          <dd className={`state state--${a?.status ?? 'None'}`}>{!d.me ? 'Wallet not connected' : a?.status === 'None' ? 'Not started' : a?.status === 'Failed' ? 'Breached' : a?.status}</dd>
         </div>
         {d.me && (
           <div>
