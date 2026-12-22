@@ -340,6 +340,8 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     revealed !== null &&
     handles !== null &&
     revealed.from.cash === handles.cash &&
+    revealed.from.size === handles.size &&
+    revealed.from.isLong === handles.isLong &&
     revealed.from.lastEquity === handles.lastEquity &&
     revealed.from.payout === handles.payout &&
     revealed.from.walletBalance === handles.walletBalance;
