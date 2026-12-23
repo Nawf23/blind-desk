@@ -355,7 +355,7 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     revealed.from.payout === handles.payout &&
     revealed.from.walletBalance === handles.walletBalance;
 
-  const shown = revealedIsCurrent ? withDecidingEquity(cfg.desk, me, account, revealed) : null;
+  const shown = revealedIsCurrent ? withEquityNow(cfg.desk, me, account, revealed, price?.price ?? null) : null;
 
   return {
     me,
@@ -428,16 +428,46 @@ function checkPriceFor(desk: Address, me: Address, checkedAt: bigint): bigint | 
 }
 
 /**
- * The contract stores a trader-readable equity only on position updates and "Reveal". Once a rule check has
- * ended the challenge, show the equity that check was decided on instead of that older figure.
+ * The contract stores a trader-readable equity only on position updates and "Reveal". The price is public, so once
+ * the trader has decrypted their balance and position, work equity out here instead of showing that older figure:
+ * at the current price while the challenge runs, and at the price of the deciding rule check once it has ended.
  */
-function withDecidingEquity(desk: Address, me: Address | undefined, account: AccountView | null, r: Revealed | null): Revealed | null {
-  if (!r || !me || !account || (account.status !== 'Passed' && account.status !== 'Failed')) return r;
+function withEquityNow(
+  desk: Address,
+  me: Address | undefined,
+  account: AccountView | null,
+  r: Revealed | null,
+  currentPrice: bigint | null,
+): Revealed | null {
+  if (!r || !me || !account || account.status === 'None') return r;
   if (r.cash === undefined || r.size === undefined || r.isLong === undefined) return r;
-  if (r.size === 0n) return { ...r, equity: r.cash, note: undefined };
-  const price = checkPriceFor(desk, me, account.lastCheckAt);
+
+  if (account.status === 'Active') {
+    if (currentPrice === null) return r;
+    const equity = equityAt(r.cash, r.size, r.isLong, account.entryPrice, currentPrice);
+    const unrecordedDip = r.lowEquity !== undefined && equity < r.lowEquity;
+    return {
+      ...r,
+      equity,
+      note: unrecordedDip
+        ? 'Equity follows the current price. This dip counts towards the breach rule once the desk records it: at your next update or check, or when anyone records it.'
+        : 'Equity follows the current price.',
+    };
+  }
+
+  const price = r.size === 0n ? account.entryPrice : checkPriceFor(desk, me, account.lastCheckAt);
   if (price === null) return { ...r, note: 'Equity is from your last position update, not from the rule check that ended this challenge.' };
-  return { ...r, equity: equityAt(r.cash, r.size, r.isLong, account.entryPrice, price), note: 'Equity is at the price the final rule check used.' };
+  const equity = equityAt(r.cash, r.size, r.isLong, account.entryPrice, price);
+  const breachedEarlier = account.status === 'Failed' && r.lowEquity !== undefined && r.lowEquity < equity;
+  return {
+    ...r,
+    equity,
+    note: breachedEarlier
+      ? 'Equity is at the price the final rule check used. The breach comes from your lowest equity, recorded earlier.'
+      : r.size === 0n
+        ? undefined
+        : 'Equity is at the price the final rule check used.',
+  };
 }
 
 async function readHandles(cfg: DeskConfig, me: Address): Promise<Handles> {
