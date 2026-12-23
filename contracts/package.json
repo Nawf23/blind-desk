@@ -38,6 +38,7 @@
     "deploy:desk:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskDemo.ts",
     "deploy:v2:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskV2.ts",
     "deploy:v3:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskV3.ts",
+    "deploy:v4:bscTestnet": "hardhat ignition deploy --network bscTestnet ignition/modules/BlindDeskV4.ts",
     "verify:v3:bscTestnet": "hardhat run scripts/verify-etherscan.ts",
     "nonce:bscTestnet": "hardhat run --network bscTestnet scripts/nonce.ts",
     "fund:vaults:bscTestnet": "hardhat run --network bscTestnet scripts/fund-vaults.ts",

@@ -17,11 +17,11 @@ const publicClient = await viem.getPublicClient();
 const chainId = await publicClient.getChainId();
 const me = wallet.account.address;
 
-const deskAddress = firstDeployed(chainId, ['BlindDeskV3Module#DemoDesk', 'BlindDeskV2Module#DemoDesk']);
+const deskAddress = firstDeployed(chainId, ['BlindDeskV4Module#DemoDesk', 'BlindDeskV3Module#DemoDesk']);
 const desk = await viem.getContractAt('BlindDesk', deskAddress);
 const oracle = await viem.getContractAt(
   'MockPriceOracle',
-  firstDeployed(chainId, ['BlindDeskV3Module#MockPriceOracle', 'BlindDeskV2Module#MockPriceOracle']),
+  firstDeployed(chainId, ['BlindDeskV4Module#MockPriceOracle', 'BlindDeskV3Module#MockPriceOracle']),
 );
 const tokenAddress = TOKEN_ADDRESS;
 const token = await viem.getContractAt('TestConfidentialDollar', tokenAddress);
@@ -88,6 +88,10 @@ await send('setPrice', await oracle.write.setPrice([px(105_500)]));
 await send('markEquity', await desk.write.markEquity());
 const [, , , lastEquity] = await desk.read.getEncryptedState([me]);
 console.log(`  your equity (private): ${fmtUsd(await privately(deskAddress, lastEquity))}`);
+// v4: anyone can record equity towards the drawdown rule; here the trader does it themselves.
+await send('touch', await desk.write.touch([me]));
+const lowEquity = await desk.read.getLowEquity([me]);
+console.log(`  lowest equity recorded (private): ${fmtUsd(await privately(deskAddress, lowEquity))}`);
 
 console.log('6. Rule check, verified decryption, encrypted payout');
 [, , , , , , checkPending] = await desk.read.getAccount([me]);
@@ -104,5 +108,10 @@ await send(
 console.log(`\nChallenge status: ${STATUS[status]}`);
 if (STATUS[status] === 'Passed') {
   const payout = await desk.read.getPayout([me]);
-  console.log(`Your payout (private, encrypted on-chain): ${fmtUsd(await privately(deskAddress, payout))}`);
+  const paid = await privately(deskAddress, payout);
+  console.log(`Your payout (private, encrypted on-chain): ${fmtUsd(paid)}`);
+  if (paid === 0n) throw new Error('Passed, but the payout was $0: the demo desk vault is short of test dollars.');
 }
+
+// Zama's encryption workers keep Node running, so exit explicitly once everything is done.
+process.exit(0);

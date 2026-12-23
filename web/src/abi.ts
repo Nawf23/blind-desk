@@ -27,6 +27,11 @@ export const blindDeskAbi = [
         "internalType": "uint64",
         "name": "checkCooldown_",
         "type": "uint64"
+      },
+      {
+        "internalType": "bool",
+        "name": "perTraderPrice_",
+        "type": "bool"
       }
     ],
     "stateMutability": "nonpayable",
@@ -244,6 +249,31 @@ export const blindDeskAbi = [
       }
     ],
     "name": "EquityMarked",
+    "type": "event"
+  },
+  {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "trader",
+        "type": "address"
+      },
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "caller",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint64",
+        "name": "price",
+        "type": "uint64"
+      }
+    ],
+    "name": "EquityTouched",
     "type": "event"
   },
   {
@@ -669,6 +699,25 @@ export const blindDeskAbi = [
         "type": "address"
       }
     ],
+    "name": "getLowEquity",
+    "outputs": [
+      {
+        "internalType": "euint64",
+        "name": "",
+        "type": "bytes32"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "trader",
+        "type": "address"
+      }
+    ],
     "name": "getPayout",
     "outputs": [
       {
@@ -791,6 +840,43 @@ export const blindDeskAbi = [
     "type": "function"
   },
   {
+    "inputs": [],
+    "name": "perTraderPrice",
+    "outputs": [
+      {
+        "internalType": "bool",
+        "name": "",
+        "type": "bool"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "trader",
+        "type": "address"
+      }
+    ],
+    "name": "priceFor",
+    "outputs": [
+      {
+        "internalType": "uint64",
+        "name": "price",
+        "type": "uint64"
+      },
+      {
+        "internalType": "uint64",
+        "name": "publishTime",
+        "type": "uint64"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
     "inputs": [
       {
         "internalType": "address",
@@ -885,6 +971,19 @@ export const blindDeskAbi = [
     ],
     "stateMutability": "view",
     "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "trader",
+        "type": "address"
+      }
+    ],
+    "name": "touch",
+    "outputs": [],
+    "stateMutability": "nonpayable",
+    "type": "function"
   }
 ] as const;
 
@@ -916,6 +1015,31 @@ export const mockOracleAbi = [
     "type": "error"
   },
   {
+    "anonymous": false,
+    "inputs": [
+      {
+        "indexed": true,
+        "internalType": "address",
+        "name": "account",
+        "type": "address"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint64",
+        "name": "price",
+        "type": "uint64"
+      },
+      {
+        "indexed": false,
+        "internalType": "uint64",
+        "name": "publishTime",
+        "type": "uint64"
+      }
+    ],
+    "name": "PriceSet",
+    "type": "event"
+  },
+  {
     "inputs": [],
     "name": "MAX_STEP_BPS",
     "outputs": [
@@ -931,6 +1055,30 @@ export const mockOracleAbi = [
   {
     "inputs": [],
     "name": "latestPrice",
+    "outputs": [
+      {
+        "internalType": "uint64",
+        "name": "price",
+        "type": "uint64"
+      },
+      {
+        "internalType": "uint64",
+        "name": "publishTime",
+        "type": "uint64"
+      }
+    ],
+    "stateMutability": "view",
+    "type": "function"
+  },
+  {
+    "inputs": [
+      {
+        "internalType": "address",
+        "name": "account",
+        "type": "address"
+      }
+    ],
+    "name": "latestPriceFor",
     "outputs": [
       {
         "internalType": "uint64",
@@ -975,6 +1123,19 @@ export const mockOracleAbi = [
     "name": "setPriceAt",
     "outputs": [],
     "stateMutability": "nonpayable",
+    "type": "function"
+  },
+  {
+    "inputs": [],
+    "name": "startPrice",
+    "outputs": [
+      {
+        "internalType": "uint64",
+        "name": "",
+        "type": "uint64"
+      }
+    ],
+    "stateMutability": "view",
     "type": "function"
   }
 ] as const;

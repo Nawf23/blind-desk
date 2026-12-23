@@ -43,6 +43,8 @@ export default defineConfig({
       chainId: 97,
       url: configVariable('BSC_TESTNET_RPC_URL'),
       accounts: [configVariable('BSC_TESTNET_PRIVATE_KEY')],
+      // BSC testnet refuses tips under 0.1 gwei, and the automatic estimate sometimes comes in lower.
+      gasPrice: 100_000_000,
     },
     sepolia: {
       type: 'http',

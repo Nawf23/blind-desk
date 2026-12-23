@@ -80,9 +80,9 @@ export function DemoNotice({ cfg, onDemo }: { cfg: DeskConfig; onDemo?: () => vo
   }
   return (
     <p className="notice">
-      You're on the demo desk. Its BTC price is simulated so you can see a pass or a breach in seconds, and it's
-      shared by everyone trying the demo, so it may move on its own. Switch to the live desk for Chainlink prices
-      nobody can set.
+      You're on the demo desk. Its BTC price is simulated so you can see a pass or a breach in seconds, and the
+      price is yours alone: only you can move it, and nobody else trying the demo can move it under you. Switch to
+      the live desk for Chainlink prices nobody can set.
     </p>
   );
 }
@@ -110,6 +110,11 @@ export function TwoViews({ d }: { d: Desk }) {
       width: '11ch',
     },
     { label: 'Equity', you: example ? '$11,000.00' : r?.equity !== undefined ? formatUsd(r.equity) : undefined, width: '9ch' },
+    {
+      label: 'Lowest equity',
+      you: example ? '$9,700.00' : r?.lowEquity !== undefined ? formatUsd(r.lowEquity) : undefined,
+      width: '9ch',
+    },
   ];
   if (example || status === 'Passed') {
     rows.push({
@@ -465,8 +470,9 @@ export function RuleCheck({ d }: { d: Desk }) {
     <section className="ticket" aria-labelledby="check-h">
       <h2 id="check-h">Rule check</h2>
       <p className="ticket__lede">
-        Your equity is compared with the pass and breach levels while still encrypted. Zama's network decrypts only the
-        result, and the contract checks its proof before your status changes.
+        Your equity is compared with the pass level, and the lowest equity the desk has recorded with the breach level,
+        all while still encrypted. Zama's network decrypts only the result, and the contract checks its proof before
+        your status changes.
       </p>
       <button className="btn btn--ink btn--wide" onClick={d.actions.checkRules} disabled={!active || d.busy !== null}>
         {d.account?.checkPending ? 'Finish pending check' : 'Check my rules'}
@@ -524,7 +530,11 @@ export function HowItWorks() {
         </li>
         <li>
           <h3>Anyone can call a check</h3>
-          <p>The contract evaluates your rules on encrypted equity and makes one number public: active, passed or breached.</p>
+          <p>
+            The contract evaluates your rules on encrypted equity and makes one number public: active, passed or
+            breached. Every trade, decoy, reveal and check records your lowest equity so far, still encrypted, and anyone
+            can record it at any time, so a loss can't hide between checks.
+          </p>
         </li>
         <li>
           <h3>The result is proven, the payout private</h3>
@@ -536,8 +546,9 @@ export function HowItWorks() {
       </ol>
       <p className="how__limits">
         What stays public: the rules, the price, when you send an update (real or decoy), and each check's result. Your
-        balance, positions, profit, fee payment and payout stay encrypted. Rules are checked when someone asks, not
-        continuously, so a loss that recovers between checks can go unseen.
+        balance, positions, profit, fee payment and payout stay encrypted. The breach rule uses the lowest equity the desk
+        has recorded at any price it saw, so a dip counts even if it recovers before the next check. A dip between two
+        prices the desk never saw still can't be seen, which is why anyone may record equity as often as they like.
       </p>
     </section>
   );

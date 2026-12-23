@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { type Address, type Hash, type Hex, parseEventLogs, type WalletClient } from 'viem';
+import { type Address, type Hash, type Hex, parseEventLogs, type WalletClient, zeroAddress } from 'viem';
 
-import { blindDeskAbi, mockOracleAbi, priceOracleAbi, tokenAbi } from '../abi';
+import { blindDeskAbi, mockOracleAbi, tokenAbi } from '../abi';
 import { type DeskConfig, TIER_ID, TOKEN } from '../config';
 import { ensureWalletReady, publicClient, waitFor } from './chain';
 import { decryptPrivate, decryptPublicWithProof, encryptOrder } from './zamaLazy';
@@ -33,6 +33,7 @@ export type Handles = {
   isLong: Hex;
   size: Hex;
   lastEquity: Hex;
+  lowEquity: Hex;
   pendingOutcome: Hex;
   payout: Hex;
   walletBalance: Hex;
@@ -51,6 +52,8 @@ export type Revealed = {
   isLong?: boolean;
   size?: bigint;
   equity?: bigint;
+  /** Lowest equity the desk has recorded; the breach rule uses it. */
+  lowEquity?: bigint;
   payout?: bigint;
   walletBalance?: bigint;
 };
@@ -94,8 +97,10 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
   const refresh = useCallback(async () => {
     const seq = ++refreshSeq.current;
     const stale = () => seq !== refreshSeq.current;
+    // The desk tells us the price it uses for this wallet. On the demo desk every tester has their own simulated
+    // price (a wallet that hasn't connected sees the starting price); on the live desk everyone shares Chainlink's.
     const [[p, publishTime], age] = await Promise.all([
-      publicClient.readContract({ address: cfg.oracle, abi: priceOracleAbi, functionName: 'latestPrice' }),
+      publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'priceFor', args: [me ?? zeroAddress] }),
       publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'maxPriceAge' }),
     ]);
     if (stale()) return;
@@ -215,18 +220,18 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     [wallet, cfg.desk, log],
   );
 
-  /** On the demo desk the simulated price goes stale after 10 minutes; refresh it before acting. */
+  /** On the demo desk your own simulated price goes stale after 10 minutes; refresh it before acting. */
   const freshenDemoPrice = useCallback(async () => {
-    if (!cfg.simulatedPrice) return;
-    const [current, publishTime] = await publicClient.readContract({ address: cfg.oracle, abi: priceOracleAbi, functionName: 'latestPrice' });
+    if (!cfg.simulatedPrice || !me) return;
+    const [current, publishTime] = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'priceFor', args: [me] });
     const maxAge = await publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'maxPriceAge' });
     const block = await publicClient.getBlock();
     // Keep at least 5 minutes of freshness: a wallet confirmation can take a while, and the price must
     // still be fresh when the transaction is mined, not just when the button was clicked.
     if (publishTime + maxAge > block.timestamp + 300n) return;
     setBusy('Refreshing the simulated price first');
-    await write('setPrice', [current], 'Simulated price refreshed', cfg.oracle, mockOracleAbi);
-  }, [cfg, write]);
+    await write('setPrice', [current], 'Your simulated price refreshed', cfg.oracle, mockOracleAbi);
+  }, [cfg, me, write]);
 
   const claimTestDollars = () => run('Getting test dollars', async () => {
     await write('faucet', [], 'Received 1,000 test dollars (amount encrypted)', TOKEN, tokenAbi);
@@ -282,6 +287,7 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
       { handle: fresh.isLong, contract: cfg.desk },
       { handle: fresh.size, contract: cfg.desk },
       { handle: fresh.lastEquity, contract: cfg.desk },
+      { handle: fresh.lowEquity, contract: cfg.desk },
       { handle: fresh.payout, contract: cfg.desk },
       { handle: fresh.walletBalance, contract: TOKEN },
     ]);
@@ -293,6 +299,7 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
       isLong: values.get(fresh.isLong) as boolean | undefined,
       size: values.get(fresh.size) as bigint | undefined,
       equity: values.get(fresh.lastEquity) as bigint | undefined,
+      lowEquity: values.get(fresh.lowEquity) as bigint | undefined,
       payout: values.get(fresh.payout) as bigint | undefined,
       walletBalance: values.get(fresh.walletBalance) as bigint | undefined,
     });
@@ -325,15 +332,16 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     setLastOutcome(null);
   });
 
-  const movePrice = (bps: number) => run('Moving the simulated price', async () => {
+  // On the demo desk these move only your own simulated price. Nobody else's market changes.
+  const movePrice = (bps: number) => run('Moving your simulated price', async () => {
     if (!price) return;
     const next = (price.price * BigInt(10_000 + bps)) / 10_000n;
-    await write('setPrice', [next], `Simulated price ${bps > 0 ? '+' : ''}${bps / 100}%`, cfg.oracle, mockOracleAbi);
+    await write('setPrice', [next], `Your simulated price ${bps > 0 ? '+' : ''}${bps / 100}%`, cfg.oracle, mockOracleAbi);
   });
 
-  const refreshPrice = () => run('Refreshing the simulated price', async () => {
+  const refreshPrice = () => run('Refreshing your simulated price', async () => {
     if (!price) return;
-    await write('setPrice', [price.price], 'Simulated price refreshed', cfg.oracle, mockOracleAbi);
+    await write('setPrice', [price.price], 'Your simulated price refreshed', cfg.oracle, mockOracleAbi);
   });
 
   const revealedIsCurrent =
@@ -343,6 +351,7 @@ export function useDesk(cfg: DeskConfig, wallet: WalletClient | null) {
     revealed.from.size === handles.size &&
     revealed.from.isLong === handles.isLong &&
     revealed.from.lastEquity === handles.lastEquity &&
+    revealed.from.lowEquity === handles.lowEquity &&
     revealed.from.payout === handles.payout &&
     revealed.from.walletBalance === handles.walletBalance;
 
@@ -432,12 +441,13 @@ function withDecidingEquity(desk: Address, me: Address | undefined, account: Acc
 }
 
 async function readHandles(cfg: DeskConfig, me: Address): Promise<Handles> {
-  const [h, payout, walletBalance] = await Promise.all([
+  const [h, lowEquity, payout, walletBalance] = await Promise.all([
     publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getEncryptedState', args: [me] }),
+    publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getLowEquity', args: [me] }),
     publicClient.readContract({ address: cfg.desk, abi: blindDeskAbi, functionName: 'getPayout', args: [me] }),
     publicClient.readContract({ address: TOKEN, abi: tokenAbi, functionName: 'confidentialBalanceOf', args: [me] }),
   ]);
-  return { cash: h[0], isLong: h[1], size: h[2], lastEquity: h[3], pendingOutcome: h[4], payout, walletBalance };
+  return { cash: h[0], isLong: h[1], size: h[2], lastEquity: h[3], lowEquity, pendingOutcome: h[4], payout, walletBalance };
 }
 
 export function readable(e: unknown): string {
@@ -459,7 +469,7 @@ export function readable(e: unknown): string {
   if (/NotOperator/.test(full)) return 'The desk needs your permission to collect the fee. Press the button again and approve "allow the desk to collect the fee".';
   if (/FaucetCooldown/.test(full)) return 'You already got test dollars in the last hour. Try again later.';
   if (/NoPendingCheck/.test(full)) return 'That rule check was already settled. The page will catch up in a moment.';
-  if (/PriceStepTooLarge/.test(full)) return 'The simulated price can move at most 20% at a time.';
+  if (/PriceStepTooLarge/.test(full)) return 'Your simulated price can move at most 20% at a time.';
   if (/InvalidPrice/.test(full)) return 'The price source returned no valid price. Try again shortly.';
   if (/relayer|gateway|kms|fetch failed|Failed to fetch|timed? ?out|ETIMEDOUT|503|502/i.test(full))
     return "Zama's network didn't answer in time. Wait a minute and try again; nothing was lost.";

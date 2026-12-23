@@ -6,6 +6,7 @@ import {ZamaMultiChainConfig} from "@fhevm/solidity/config/ZamaConfig.sol";
 
 import {IConfidentialToken} from "./interfaces/IConfidentialToken.sol";
 import {IPriceOracle} from "./interfaces/IPriceOracle.sol";
+import {IPersonalPriceOracle} from "./interfaces/IPersonalPriceOracle.sol";
 
 /// @title Blind Desk
 /// @notice A prop-trading challenge where the firm can verify you passed or failed,
@@ -18,6 +19,9 @@ import {IPriceOracle} from "./interfaces/IPriceOracle.sol";
 ///   Every update realises the previous position's profit or loss at the oracle price, so the chain
 ///   only ever sees "this trader updated their position". A size of 0 is a valid, invisible no-op,
 ///   which lets traders hide when they actually trade.
+/// - Every time the desk sees a price for a trader (their own updates, their equity refreshes, rule checks,
+///   and `touch`, which anyone can call at any time) it records the trader's lowest equity so far, encrypted.
+///   The drawdown rule uses that low-water mark, so a loss that recovers before the next rule check still counts.
 /// - Anyone can ask for a rule check. The contract computes equity and the rules on encrypted data and
 ///   reveals a single encrypted outcome: 0 = still active, 1 = passed, 2 = breached.
 /// - The outcome is decrypted by the Zama network and verified on-chain before the status changes.
@@ -29,7 +33,7 @@ import {IPriceOracle} from "./interfaces/IPriceOracle.sol";
 /// account, and it can never pass. The trader can end it and start again.
 ///
 /// What stays private: direction, size, balance, equity, profit and loss, fee payment success, payout amount.
-/// What is public: tier rules, the oracle price, when a position was updated, and each check's outcome.
+/// What is public: tier rules, the oracle price, when a position was updated or touched, and each check's outcome.
 ///
 /// Units: USD amounts use 6 decimals. Prices use 8 decimals.
 contract BlindDesk is ZamaMultiChainConfig {
@@ -71,6 +75,7 @@ contract BlindDesk is ZamaMultiChainConfig {
         uint64 feePaidPublic; // the tier fee at opening (public, like the tier itself)
         ebool funded; // whether the fee was paid; readable only by the trader
         uint64 lastOutsiderCheckAt; // last check requested by someone other than the trader
+        euint64 lowEquity; // lowest equity the desk has seen; the drawdown rule uses it. Readable only by the trader
     }
 
     // ---------------------------------------------------------------------
@@ -102,6 +107,10 @@ contract BlindDesk is ZamaMultiChainConfig {
     uint64 public immutable maxPriceAge;
     /// @notice How often someone other than the trader may request a check for that trader.
     uint64 public immutable checkCooldown;
+    /// @notice True on the demo desk: each trader is priced by their own simulated price
+    ///         (`IPersonalPriceOracle.latestPriceFor`), so testers can't move each other's market.
+    ///         False on the live desk: everyone shares the Chainlink price.
+    bool public immutable perTraderPrice;
 
     Tier[] private _tiers;
     mapping(address trader => Account) private _accounts;
@@ -123,6 +132,7 @@ contract BlindDesk is ZamaMultiChainConfig {
     event ChallengeOpened(address indexed trader, uint32 indexed tierId, uint64 price);
     event PositionUpdated(address indexed trader, uint64 price, uint64 positionUpdates);
     event EquityMarked(address indexed trader, uint64 price);
+    event EquityTouched(address indexed trader, address indexed caller, uint64 price);
     event CheckRequested(address indexed trader, address indexed requester, bytes32 outcomeHandle, uint64 price);
     event CheckSettled(address indexed trader, uint8 outcome, Status status);
     event ChallengeEnded(address indexed trader);
@@ -153,7 +163,8 @@ contract BlindDesk is ZamaMultiChainConfig {
         IConfidentialToken token_,
         uint16 payoutShareBps_,
         uint64 maxPriceAge_,
-        uint64 checkCooldown_
+        uint64 checkCooldown_,
+        bool perTraderPrice_
     ) {
         if (payoutShareBps_ > 10_000) revert InvalidPayoutShare();
         firm = msg.sender;
@@ -162,6 +173,7 @@ contract BlindDesk is ZamaMultiChainConfig {
         payoutShareBps = payoutShareBps_;
         maxPriceAge = maxPriceAge_;
         checkCooldown = checkCooldown_;
+        perTraderPrice = perTraderPrice_;
     }
 
     // ---------------------------------------------------------------------
@@ -210,7 +222,7 @@ contract BlindDesk is ZamaMultiChainConfig {
         Account storage acct = _accounts[msg.sender];
         if (acct.status == Status.Active) revert ChallengeAlreadyActive();
 
-        uint64 price = _freshPrice();
+        uint64 price = _freshPrice(msg.sender);
 
         acct.status = Status.Active;
         acct.tierId = tierId;
@@ -242,6 +254,7 @@ contract BlindDesk is ZamaMultiChainConfig {
         acct.isLong = FHE.asEbool(true);
         acct.size = FHE.asEuint64(0);
         acct.lastEquity = acct.cash;
+        acct.lowEquity = acct.cash;
 
         _grantTrader(acct, msg.sender);
         emit ChallengeOpened(msg.sender, tierId, price);
@@ -261,11 +274,13 @@ contract BlindDesk is ZamaMultiChainConfig {
         Account storage acct = _accounts[msg.sender];
         if (acct.status != Status.Active) revert ChallengeNotActive();
 
-        uint64 price = _freshPrice();
+        uint64 price = _freshPrice(msg.sender);
         Tier storage tier = _tiers[acct.tierId];
 
-        // 1. Realise the current position.
+        // 1. Realise the current position, and count that equity towards the drawdown rule.
+        //    Real orders, decoys and closes all run this, so a decoy also records a dip.
         acct.cash = _equityAt(acct, price);
+        acct.lowEquity = FHE.min(acct.lowEquity, acct.cash);
 
         // 2. Open the new one. Oversized requests are clamped to the tier cap, without revealing anything.
         //    An unfunded account (fee not paid) can only hold a size of 0.
@@ -301,11 +316,28 @@ contract BlindDesk is ZamaMultiChainConfig {
         Account storage acct = _accounts[msg.sender];
         if (acct.status != Status.Active) revert ChallengeNotActive();
 
-        uint64 price = _freshPrice();
+        uint64 price = _freshPrice(msg.sender);
         acct.lastEquity = _equityAt(acct, price);
         FHE.allowThis(acct.lastEquity);
         FHE.allow(acct.lastEquity, msg.sender);
+        _recordLow(acct, msg.sender, acct.lastEquity);
         emit EquityMarked(msg.sender, price);
+    }
+
+    /// @notice Record a trader's equity at the current price towards their drawdown rule. Anyone can call it,
+    ///         as often as they like (for example a keeper on every new oracle price), because it reveals nothing:
+    ///         it only lowers the trader's encrypted low-water mark if equity is lower now. No decryption, no
+    ///         revert on any private condition, and the same encrypted operations whatever the trader holds.
+    function touch(address trader) external {
+        Account storage acct = _accounts[trader];
+        if (acct.status != Status.Active) revert ChallengeNotActive();
+
+        uint64 price = _freshPrice(trader);
+        // At the entry price equity equals cash, which was already recorded when the position was set.
+        if (price == acct.entryPrice) return;
+
+        _recordLow(acct, trader, _equityAt(acct, price));
+        emit EquityTouched(trader, msg.sender, price);
     }
 
     // ---------------------------------------------------------------------
@@ -326,11 +358,13 @@ contract BlindDesk is ZamaMultiChainConfig {
             acct.lastOutsiderCheckAt = uint64(block.timestamp);
         }
 
-        uint64 price = _freshPrice();
+        uint64 price = _freshPrice(trader);
         Tier storage tier = _tiers[acct.tierId];
 
         euint64 equity = _equityAt(acct, price);
-        ebool breached = FHE.lt(equity, tier.startBalance - tier.maxLoss);
+        // Drawdown is judged on the lowest equity ever recorded, including now, not only on equity at this moment.
+        _recordLow(acct, trader, equity);
+        ebool breached = FHE.lt(acct.lowEquity, tier.startBalance - tier.maxLoss);
         ebool passed = FHE.and(FHE.ge(equity, tier.startBalance + tier.profitTarget), acct.funded);
 
         euint8 outcome = FHE.select(
@@ -427,6 +461,16 @@ contract BlindDesk is ZamaMultiChainConfig {
         return _accounts[trader].funded;
     }
 
+    /// @notice Encrypted lowest equity the desk has recorded for this challenge. Only the trader can decrypt it.
+    function getLowEquity(address trader) external view returns (euint64) {
+        return _accounts[trader].lowEquity;
+    }
+
+    /// @notice The price the desk uses for `trader` right now (on the demo desk, that trader's own simulated price).
+    function priceFor(address trader) external view returns (uint64 price, uint64 publishTime) {
+        return _priceFor(trader);
+    }
+
     /// @notice Encrypted payout handle (zero until the trader passes). Only the trader can decrypt it.
     function getPayout(address trader) external view returns (euint64) {
         return _accounts[trader].payout;
@@ -436,9 +480,14 @@ contract BlindDesk is ZamaMultiChainConfig {
     // Internals
     // ---------------------------------------------------------------------
 
-    function _freshPrice() internal view returns (uint64 price) {
+    function _priceFor(address trader) internal view returns (uint64 price, uint64 publishTime) {
+        if (perTraderPrice) return IPersonalPriceOracle(address(oracle)).latestPriceFor(trader);
+        return oracle.latestPrice();
+    }
+
+    function _freshPrice(address trader) internal view returns (uint64 price) {
         uint64 publishTime;
-        (price, publishTime) = oracle.latestPrice();
+        (price, publishTime) = _priceFor(trader);
         if (price == 0) revert InvalidPrice();
         if (publishTime + maxPriceAge < block.timestamp) revert StalePrice();
     }
@@ -498,14 +547,23 @@ contract BlindDesk is ZamaMultiChainConfig {
         emit PayoutSent(trader, FHE.toBytes32(sent));
     }
 
+    /// @dev Lowers the encrypted low-water mark to `equity` if it is lower. Always runs the same operations.
+    function _recordLow(Account storage acct, address trader, euint64 equity) internal {
+        acct.lowEquity = FHE.min(acct.lowEquity, equity);
+        FHE.allowThis(acct.lowEquity);
+        FHE.allow(acct.lowEquity, trader);
+    }
+
     function _grantTrader(Account storage acct, address trader) internal {
         FHE.allowThis(acct.cash);
         FHE.allowThis(acct.isLong);
         FHE.allowThis(acct.size);
         FHE.allowThis(acct.lastEquity);
+        FHE.allowThis(acct.lowEquity);
         FHE.allow(acct.cash, trader);
         FHE.allow(acct.isLong, trader);
         FHE.allow(acct.size, trader);
         FHE.allow(acct.lastEquity, trader);
+        FHE.allow(acct.lowEquity, trader);
     }
 }

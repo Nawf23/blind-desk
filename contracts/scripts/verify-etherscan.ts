@@ -1,5 +1,6 @@
-// Verifies the live v3 contracts on BscScan (testnet) by sending Etherscan the exact compiler input
+// Verifies the v4 desks and demo price feed on BscScan (testnet) by sending Etherscan the exact compiler input
 // Ignition recorded at deploy time, so the bytecode always matches.
+// The test dollar and the Chainlink adapter are reused from v3 and were verified then.
 // Run: npx hardhat run scripts/verify-etherscan.ts   (asks for the keystore password once)
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -15,14 +16,12 @@ const dir = fileURLToPath(new URL('../ignition/deployments/chain-97/', import.me
 
 const TOKEN = '0x652B9fE85D88d4634a6e16F616Cb1347144F6dd5';
 const CHAINLINK_ADAPTER = '0x3aB586dDD456A2f10A818BA342aeCE1dAd98E273';
-const DEMO_ORACLE = '0x5f3d0797440606D2a24781d7d4647551eC2C7C16';
+const DEMO_ORACLE = '0x3D3A487f29a1b940e8CA596150B3933BF25b1179';
 
 const targets = [
-  { key: 'BlindDeskV3Module#DemoDesk', address: '0x5b2aCaA1AC4d6e78a7EEeE238663661aa0E34F73', args: [DEMO_ORACLE, TOKEN, 8000, 600n, 3600n] },
-  { key: 'BlindDeskV3Module#LiveDesk', address: '0x7F4bDD6c3D4c913f4b058f75f72b4280BDE121A1', args: [CHAINLINK_ADAPTER, TOKEN, 8000, 10_800n, 3600n] },
-  { key: 'BlindDeskV3Module#MockPriceOracle', address: DEMO_ORACLE, args: [10_000_000_000_000n] },
-  { key: 'BlindDeskV3Module#TestConfidentialDollar', address: TOKEN, args: [1_000_000_000_000n] },
-  { key: 'BlindDeskV3Module#ChainlinkPriceOracle', address: CHAINLINK_ADAPTER, args: ['0x5741306c21795FdCBb9b265Ea0255F499DFe515C'] },
+  { key: 'BlindDeskV4Module#DemoDesk', address: '0x07361dDF1d1e2340F59b12A194003Aa8767C6615', args: [DEMO_ORACLE, TOKEN, 8000, 600n, 3600n, true] },
+  { key: 'BlindDeskV4Module#LiveDesk', address: '0x8c063a57cae398A0497FD80abDF61ec7bec89938', args: [CHAINLINK_ADAPTER, TOKEN, 8000, 10_800n, 3600n, false] },
+  { key: 'BlindDeskV4Module#MockPriceOracle', address: DEMO_ORACLE, args: [10_000_000_000_000n] },
 ];
 
 const configured = (hre.config as { verify?: { etherscan?: { apiKey?: { get: () => Promise<string> } } } }).verify?.etherscan
